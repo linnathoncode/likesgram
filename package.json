@@ -1,10 +1,10 @@
 {
   "name": "likesgram",
-  "version": "0.1.0",
+  "version": "0.9.1",
   "private": true,
-  "description": "Scroll through your liked Instagram posts full screen, from your data export.",
+  "description": "Chrome extension: browse the Instagram posts and reels you've liked as a grid, using your own Instagram login.",
   "scripts": {
-    "start": "python3 -m http.server 8080",
+    "build": "node scripts/build.js",
     "test": "node --test test/*.test.js"
   }
 }

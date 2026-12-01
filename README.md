@@ -1,75 +1,66 @@
 # Likesgram
 
-Scroll through the Instagram posts and reels you've liked, one per screen, like Reels.
-Instagram's own Likes screen is a grid; this reads your data export and shows each liked post through Instagram's public embed, stacked vertically with snap scrolling.
+A Chrome extension that shows the Instagram posts and reels you've liked as a grid. Click one to open it full screen, scroll through the rest from there, and go back to the grid exactly where you left off.
 
-No login, no API, no scraping. The export is read in your browser and never uploaded.
+It uses the Instagram login already in your browser. There's nothing to export or upload.
+
+## Install
+
+1. Build it (needs Node 18+, nothing to install):
+
+   ```bash
+   npm run build
+   ```
+
+   This writes `dist/likesgram-<version>.zip` (for the Chrome Web Store or sharing) and an unpacked copy in `dist/likesgram/`.
+2. Go to `chrome://extensions` (works in Chrome, Edge, Brave, Arc), turn on **Developer mode**, click **Load unpacked** and pick the `dist/likesgram` folder (the one with `manifest.json` in it, not `dist` itself). While developing you can pick `extension/` instead and hit reload on the extension card after edits.
 
 ## Use it
 
-1. **Get your export.** Instagram → Accounts Center → *Your information and permissions* → *Download your information* → pick your account → *Some of your information* → tick only **Likes** → format **JSON**, date range **All time**.
-2. **Open the page.** Serve the folder (needs Python 3, nothing to install):
+1. Log in at instagram.com in the same browser.
+2. Click the Likesgram icon in the toolbar. Your likes open in a new tab, most recently liked first, and more load as you scroll.
+3. **All / Reels / Posts** filters the grid. ↻ reloads from Instagram.
+4. Click a post to open it. Each post shows as the real Instagram post page, so videos, carousels, captions and comments work as on instagram.com. Scroll or swipe to move through your likes. Back (the ← button, `Esc`, or the browser's Back) returns to the grid, scrolled to the post you were on.
 
-   ```bash
-   npm start
-   ```
+Reloading the tab keeps the grid, the filter and your scroll position for up to 3 hours. After that it fetches again, because Instagram's image links expire.
 
-   then go to http://localhost:8080. Double-clicking `index.html` also works, but some browsers treat `file://` pages strictly, so the local server is the safer choice for embeds and saved position.
-3. **Drop the export** (the `.zip` as downloaded, or `liked_posts.json` from inside it) on the page, or use *Choose file*.
-
-The list and your position are saved in the browser's local storage, so reopening the page brings you back to the post you were on. Opening a new export replaces the list.
-
-## Chrome extension: real Instagram pages with your login
-
-Instagram's public embed often makes you tap to play reels, and some reels won't play in it at all. The extension shows each liked post as the normal Instagram page instead, signed in with the Instagram login already in your browser, so videos play in Instagram's own player.
-
-1. Make sure you're logged in at instagram.com in Chrome (or Edge, Brave, Arc).
-2. Go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick this folder (the one with `manifest.json`).
-3. Click the Likesgram icon in the toolbar. The viewer opens in its own tab; drop your export there. It keeps its own saved list and position, separate from the site version.
-
-What it does:
-
-- Instagram pages normally refuse to be shown inside other pages. The extension lifts that **only for frames inside the Likesgram tab**, for as long as that tab is open. Your normal Instagram tabs are untouched.
-- `extension/frame.js` runs inside those framed posts only (it does nothing in ordinary Instagram tabs). It plays the current post's video, pauses the ones loaded around it, tells the viewer when a post can't be shown or you're logged out, and passes arrow keys and scrolling back to the feed after you click into a post.
-- It loads the current post plus one ahead and one behind, since full Instagram pages are heavier than embeds.
-- No Instagram API calls and no automation: to Instagram it's you opening posts one by one.
-
-### Controls
+### Viewer keys
 
 | Key | Action |
 | --- | --- |
 | Scroll / swipe, `↓` `j` `Space` `PageDown` | Next post |
 | `↑` `k` `PageUp` | Previous post |
-| `Home` / `End` | First / last |
-| `o` | Open the current post in Instagram |
+| `Home` / `End` | First / last loaded |
+| `m` | Mute / unmute |
+| `o` | Open the post on Instagram |
+| `Esc` | Back to the grid |
 
-Toolbar: newest first, oldest first, shuffled (⤮ reshuffles), jump to a date, and *Open…* for another export.
-After clicking inside an embed (to play a reel, say), the embed has keyboard focus; click outside it to use the keys again.
+After you click into a post, arrow keys and scrolling still move between posts. The volume slider at the top right sets the volume for every post. It starts at 7% and is remembered. While a post is the current one, Likesgram keeps its volume on that post's video even if another extension (or Instagram's own sound button in the post) changes it, so use Likesgram's mute button or `m` instead.
 
 ## How it works
 
-- `src/parser.js` finds liked posts in the export. It knows the older layout (`likes_media_likes` → `string_list_data[].href`, author in `title`) and the newer one (array of `label_values` with a `URL` entry and a nested `Username`), and falls back to picking up any object that holds an `instagram.com/p/…`, `/reel/…` or `/tv/…` link. Duplicates are merged, keeping the latest like. Instagram's garbled text encoding ("JosÃ©") is repaired.
-- `src/zip.js` reads the export `.zip` directly with the browser's built-in `DecompressionStream`, so you don't need to unzip it. Inside the zip it reads `liked_posts*.json`, skipping liked comments.
-- `src/app.js` builds one full-screen slide per post. Only the current embed plus 3 ahead and 1 behind are loaded, one at a time with a short gap, and embeds more than a few slides away are unloaded. Flinging through the feed doesn't load the posts you skip.
-- **Private and deleted posts.** Instagram's embed page sends the parent page a `MEASURE` message once a post renders. If an embed loads but never sends it within 8 seconds, the slide turns into a card with *Open in Instagram* and *Try again*. This check only switches on after at least one embed in the session has sent the message, so if Instagram ever drops it, posts keep showing as embeds instead of all turning into cards.
+- **The like list.** It's loaded the way instagram.com's own Likes screen (*Your activity → Interactions → Likes*) loads it. The Likesgram tab holds a hidden frame on `instagram.com/robots.txt`. `extension/bridge.js` runs only in that frame (it checks that its parent is this extension's page). Each helper-frame load uses a unique address (a cached copy would still carry Instagram's "don't frame me" header) and is retried up to 3 times. It reads the Likes screen's request tokens from that page's HTML, then sends the screen's own two requests: `liked_media_screen` for the first page and `liked_next` for each page after, to `/async/wbloks/fetch/`. Your login cookies go along as on instagram.com. Pages are requested only as you near the end of what's loaded, at least 1.5 s apart.
+- **Reading the answers.** They're "Bloks" UI descriptions, not plain data. `extension/src/feed.js` reads them: each liked post is a key/value map with its post code, type, a small square thumbnail and an "@author, shared <date>" label, and each answer carries the exact request for the next page.
+- **The viewer** shows each post as the real Instagram post page in a frame. If a post page fails, the card says why and shows what the frame displayed (address, title, start of the text), with a button to show Instagram's public embed instead. `extension/frame.js` runs inside those pages only. It plays the current post's video and pauses the others, tells the viewer when a post can't be shown or you're logged out, and passes arrow keys and scrolling back to the viewer. Only the current post and one on either side are loaded. Post pages load at a fixed desktop size (820×660), where Instagram shows the media at its own shape with the caption, comments and "Liked by" beside it, and are scaled to fit the viewer. Instagram switches to its phone layout below about 740 px wide and doesn't fit posts to the window height, so the page itself can't adapt. In that mode `frame.js` pins the post card (media plus side panel) at the size it had in the page, blacks out everything around it and hides Instagram's pinned page chrome (the icon bar, the floating Messages button), then reports the card's size so the viewer scales exactly that card. Dialogs Instagram opens later (who liked, share) still show on top. Viewers narrower than 560 px get the phone layout unscaled.
+- **Framing, images and your login.** Instagram refuses to be framed and its image servers can refuse other sites. Chrome also treats instagram.com inside the Likesgram tab's frames as third-party and leaves your login cookies off, so post pages would show logged out. Likesgram allows instagram.com cookies only when instagram.com is shown inside Likesgram's own pages (the `contentSettings` permission; Chrome removes the setting if you uninstall). Three session rules apply **only to requests from the Likesgram tab**: one lifts the framing and image blocks; one makes post-page frame loads send the request headers of a normal page open, because Instagram answers "Page not found" to post pages requested for a frame; the other adds your instagram.com cookies to Instagram requests as a backup (`cookies` permission, refreshed when Instagram changes them). All three are removed when the tab closes. Your normal Instagram tabs are untouched, and the cookies only go to instagram.com.
+- The viewer is an overlay on the grid, so the grid never re-renders and keeps its scroll position. Opening it adds a browser history entry, which is why Back closes it.
 
-Tuning constants (load window, delays) are at the top of `src/app.js`.
+Tuning constants (request spacing, preload distances) are at the top of `extension/src/app.js`.
 
-## Limits
+## Limits and risks
 
-- The export is a snapshot. New likes need a new export.
-- Site version: embedded reels may need a tap to play or unmute. Extension: videos start muted until you've clicked or pressed a key in the tab (a browser rule), and Instagram's page layout inside the frame is whatever Instagram serves at that width.
-- Loading many embeds quickly can get slowed down by Instagram for a while; the load window keeps this rare. Slides hit by it show the fallback card; *Try again* reloads them.
-- The parser was checked against a real export from December 2026 (newer layout: every post had a link, username and time). If a future export opens with "No liked posts found", the layout has changed again: look at the structure of `liked_posts.json` and update `src/parser.js`.
-
-Files: `index.html` and `src/` are shared by both versions. `manifest.json` and `extension/` are only used by the extension.
+- This copies the requests of an internal instagram.com screen. Instagram can change them at any time. If the grid says Instagram's answer had no posts or couldn't be read, open the console (F12) on the Likesgram tab: the raw answer is logged there, and `extension/src/feed.js` (or the token patterns in `extension/bridge.js`) need updating.
+- Automated access is against Instagram's terms. Likesgram keeps requests to about what scrolling the Likes screen yourself would make, but scrolling through thousands of likes in one go is still many requests on your account. If Instagram asks it to slow down, it stops; wait a few minutes before retrying.
+- The grid only knows what the Likes screen shows: thumbnail, type, author and post date. Like and comment counts appear once you open a post.
+- It only reads: no liking, unliking or commenting from the grid.
 
 ## Development
 
+`extension/` is the extension as Chrome loads it. `scripts/build.js` packages it into `dist/`.
+
 ```bash
 npm test
+npm run build
 ```
 
-Tests run the parser on sample files in `test/fixtures/` (made-up data in both known layouts) and the zip reader on archives built with `zip`. No dependencies.
-
-Your own export is personal data. `.gitignore` keeps `*.zip` and `liked_posts*.json` out of the repo.
+Tests run `feed.js` on made-up answers shaped like the Likes screen's. No dependencies.

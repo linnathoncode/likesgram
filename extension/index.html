@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Likesgram</title>
+  <link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="title-row">
+        <span class="brand">Likesgram</span>
+        <span id="count" class="count"></span>
+        <span class="spacer"></span>
+        <button id="refresh" class="icon-btn" type="button" title="Reload from Instagram" aria-label="Reload from Instagram"></button>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Show">
+        <button class="tab" type="button" role="tab" data-tab="all" aria-selected="true">All</button>
+        <button class="tab" type="button" role="tab" data-tab="reels" aria-selected="false">Reels</button>
+        <button class="tab" type="button" role="tab" data-tab="posts" aria-selected="false">Posts</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="grid" class="grid"></div>
+    <div id="sentinel" aria-hidden="true"></div>
+    <div id="status" class="status" aria-live="polite"></div>
+  </main>
+
+  <div id="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="Liked posts" hidden>
+    <div class="vbar">
+      <button id="back" class="vbtn" type="button" title="Back to grid (Esc)" aria-label="Back to grid"></button>
+      <span id="vcount" class="vcount"></span>
+      <div class="volume">
+        <button id="mute" class="vbtn" type="button"></button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume">
+      </div>
+    </div>
+    <div id="reel" class="reel" tabindex="-1"></div>
+    <div id="viewer-status" class="viewer-status" role="status" hidden></div>
+  </div>
+
+  <script src="src/feed.js"></script>
+  <script src="src/api.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>

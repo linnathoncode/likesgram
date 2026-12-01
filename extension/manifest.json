@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Likesgram",
+  "version": "0.9.1",
+  "description": "Browse the Instagram posts and reels you've liked as a grid, using your own Instagram login.",
+  "action": { "default_title": "Open Likesgram" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["declarativeNetRequest", "cookies", "contentSettings"],
+  "host_permissions": [
+    "https://www.instagram.com/*",
+    "https://*.cdninstagram.com/*",
+    "https://*.fbcdn.net/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.instagram.com/robots.txt*"],
+      "js": ["bridge.js"],
+      "all_frames": true,
+      "run_at": "document_end"
+    },
+    {
+      "matches": ["https://www.instagram.com/*"],
+      "exclude_matches": ["https://www.instagram.com/robots.txt*"],
+      "js": ["frame.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ]
+}
