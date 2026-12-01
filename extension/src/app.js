@@ -10,6 +10,7 @@
 
   var IG = 'https://www.instagram.com';
   var API = window.LikesApi;
+  var Dates = window.LikesDates;
   var $ = function (id) { return document.getElementById(id); };
 
   // Tuning. Like-list pages are fetched only as you near the end of what's loaded, with a gap
@@ -17,9 +18,9 @@
   var LOAD_GAP_MS = 1500;
   var PRELOAD_PX = 1500;                  // fetch the next page this far before the grid ends
   var VIEWER_PRELOAD = 5;                 // ...or this many posts before the end in the viewer
-  var FRAME_AHEAD = 1, FRAME_BEHIND = 1;  // post pages loaded around the current one
-  var KEEP_AHEAD = 2, KEEP_BEHIND = 1;    // further than this, post pages are unloaded
-  var FRAME_GAP_MS = 800;                 // spacing between background post-page loads
+  var FRAME_AHEAD = 2, FRAME_BEHIND = 1;  // post pages preloaded around the current one (ahead = the way you're scrolling)
+  var KEEP_AHEAD = 3, KEEP_BEHIND = 1;    // further than this, post pages are unloaded
+  var FRAME_GAP_MS = 800;                 // the next preload starts when the last one shows its post, or after this
   var SETTLE_MS = 180;                    // wait for scrolling to settle before loading the current post
   var UNAVAILABLE_MS = 15000;             // after a post page loads, how long to wait for it to show media
   var NO_LOAD_MS = 25000;                 // post page never finished loading at all
@@ -44,9 +45,11 @@
   var state = 'idle', stateMsg = ''; // idle | loading | login | error | end
 
   var tab = 'all';
+  var dateFilter = null;      // liked-date filter (see dates.js), null for any time
   var view = [], tiles = [], slides = [];
   var current = -1, viewerOpen = false;
-  var settleTimer = null, queueTimer = null, queue = [];
+  var settleTimer = null, queueTimer = null, queue = [], waitingFor = -1;
+  var direction = 1;                // 1 scrolling down, -1 up: preloads go that way first
   var statusSeen = false;           // true once any post frame has reported that it rendered
   var unavailable = new Set();      // post ids that failed this session
 
@@ -196,7 +199,7 @@
   }
 
   function placeholder() {
-    return el('div', 'frame-placeholder', 'Loading…');
+    return el('div', 'frame-placeholder', '. + *');
   }
 
   // A "can't be shown" card stays until Try again. A "log in" card is retried whenever the post
@@ -376,7 +379,7 @@
   }
 
   function slideForSource(source) {
-    for (var i = Math.max(0, current - KEEP_BEHIND - 1); i <= Math.min(slides.length - 1, current + KEEP_AHEAD + 1); i++) {
+    for (var i = Math.max(0, current - KEEP_AHEAD - 1); i <= Math.min(slides.length - 1, current + KEEP_AHEAD + 1); i++) {
       if (slides[i]._frame && slides[i]._frame.contentWindow === source) return slides[i];
     }
     return null;
@@ -408,7 +411,10 @@
     b.appendChild(icon(quiet ? 'soundOff' : 'soundOn'));
     b.title = quiet ? 'Unmute (m)' : 'Mute (m)';
     b.setAttribute('aria-label', quiet ? 'Unmute' : 'Mute');
-    $('volume').value = String(sound.muted ? 0 : sound.volume);
+    var shown = sound.muted ? 0 : sound.volume;
+    $('volume').value = String(shown);
+    $('volume').style.setProperty('--fill', Math.round(shown * 100) + '%');
+    $('volume-value').textContent = Math.round(shown * 100) + '%';
   }
 
   // Only the current post plays; the ones loaded around it stay paused.
@@ -437,6 +443,8 @@
         tellSound(s);
         tellLayout(s);
         tell(s, viewerOpen && i === current ? 'activate' : 'deactivate');
+        // The post we were waiting on is showing: start the next preload now instead of on the timer.
+        if (i === waitingFor) { clearTimeout(queueTimer); drainQueue(); }
         // Logged in now: retry nearby posts that showed the "log in" card.
         for (var k = Math.max(0, current - FRAME_BEHIND); k <= Math.min(slides.length - 1, current + FRAME_AHEAD); k++) {
           if (slides[k].dataset.state === 'login') mount(k);
@@ -497,6 +505,7 @@
     clearTimeout(settleTimer);
     clearTimeout(queueTimer);
     queue = [];
+    waitingFor = -1;
     unmountAll(); // post pages are heavy and may be playing; drop them
     viewer.hidden = true;
     html.classList.remove('viewing');
@@ -517,8 +526,9 @@
 
   function setCurrent(i) {
     if (i === current || i < 0 || i >= view.length) return;
+    if (current >= 0) direction = i > current ? 1 : -1;
     current = i;
-    for (var k = i - 1; k <= i + 2; k++) fill(k);
+    for (var k = i - KEEP_AHEAD - 1; k <= i + KEEP_AHEAD + 1; k++) fill(k);
     syncPlayback();
     updateViewerBar();
     clearTimeout(settleTimer);
@@ -530,26 +540,42 @@
   function updateWindow() {
     if (!viewerOpen) return;
     var i = current;
+    var lo = direction > 0 ? i - KEEP_BEHIND : i - KEEP_AHEAD;
+    var hi = direction > 0 ? i + KEEP_AHEAD : i + KEEP_BEHIND;
     for (var k = 0; k < slides.length; k++) {
-      if (slides[k]._frame && (k < i - KEEP_BEHIND || k > i + KEEP_AHEAD)) unmount(k);
+      if (slides[k]._frame && (k < lo || k > hi)) unmount(k);
     }
     mount(i);
+    // Preload the next posts the way you're scrolling, then one the other way. Loads go one at
+    // a time so they don't slow the current post down: each starts when the previous one shows
+    // its post (frame.js says "ready"), or after FRAME_GAP_MS if it's slow.
     queue = [];
-    for (var a = 1; a <= FRAME_AHEAD; a++) queue.push(i + a);
-    for (var b = 1; b <= FRAME_BEHIND; b++) queue.push(i - b);
+    for (var a = 1; a <= FRAME_AHEAD; a++) queue.push(i + a * direction);
+    for (var b = 1; b <= FRAME_BEHIND; b++) queue.push(i - b * direction);
     clearTimeout(queueTimer);
-    queueTimer = setTimeout(drainQueue, FRAME_GAP_MS);
+    var cur = slides[i];
+    if (cur && cur.dataset.state === 'ok') drainQueue();
+    else {
+      waitingFor = i;
+      queueTimer = setTimeout(drainQueue, FRAME_GAP_MS);
+    }
   }
 
   function drainQueue() {
+    waitingFor = -1;
     while (queue.length) {
       var k = queue.shift();
       var s = slides[k];
-      if (s && !s._frame && !isFinal(s)) {
+      if (!s || isFinal(s)) continue;
+      if (s._frame) {
+        if (s.dataset.state === 'ok') continue; // already showing: go straight to the next one
+        waitingFor = k;                         // still loading: wait for it
+      } else {
         mount(k);
-        if (queue.length) queueTimer = setTimeout(drainQueue, FRAME_GAP_MS);
-        return;
+        waitingFor = k;
       }
+      if (queue.length) queueTimer = setTimeout(drainQueue, FRAME_GAP_MS);
+      return;
     }
   }
 
@@ -604,7 +630,7 @@
     loading = true;
     $('refresh').disabled = true;
     setState('loading');
-    API.likedPage(nextReq).then(function (page) {
+    API.likedPage(nextReq, nextReq ? null : Dates.toRange(dateFilter)).then(function (page) {
       if (!items.length) fetchedAt = Date.now();
       var fresh = page.items.filter(function (it) {
         if (seen.has(it.id)) return false;
@@ -625,6 +651,7 @@
       loading = false;
       lastLoad = Date.now();
       $('refresh').disabled = false;
+      if (pendingReload) { pendingReload = false; lastLoad = 0; reload(); return; }
       if (state !== 'idle') return;
       if (viewerOpen) { if (current >= view.length - VIEWER_PRELOAD) loadMore(); }
       else checkSentinel();
@@ -689,7 +716,11 @@
         return box;
       case 'end':
         box.appendChild(el('p', null,
-          !items.length ? 'You haven’t liked any posts yet.'
+          dateFilter ? (
+            !items.length ? 'You didn’t like anything in these dates.'
+              : !view.length ? (tab === 'reels' ? 'No reels liked in these dates.' : 'No posts liked in these dates.')
+                : 'That’s everything you liked in these dates.')
+          : !items.length ? 'You haven’t liked any posts yet.'
             : !view.length ? (tab === 'reels' ? 'No reels in your likes.' : 'No posts in your likes.')
               : 'That’s everything you’ve liked.'));
         return box;
@@ -719,8 +750,9 @@
     });
   });
 
-  $('refresh').addEventListener('click', function () {
-    if (loading) return;
+  // Drops everything loaded and fetches again from the first page (after ↻ or a new date filter).
+  function reload() {
+    clearTimeout(loadTimer);
     items = [];
     seen.clear();
     unavailable.clear();
@@ -732,7 +764,19 @@
     window.scrollTo(0, 0);
     setState('idle');
     loadMore(true);
+  }
+
+  $('refresh').addEventListener('click', function () {
+    if (loading) return;
+    reload();
   });
+
+  var datePicker = Dates.mount($('dates'), function (f) {
+    dateFilter = f;
+    if (loading) { pendingReload = true; return; }
+    reload();
+  });
+  var pendingReload = false;
 
   $('back').addEventListener('click', closeViewer);
 
@@ -765,7 +809,7 @@
     if (!items.length) return;
     try {
       sessionStorage.setItem(STORE, JSON.stringify({
-        fetchedAt: fetchedAt, items: items, nextReq: nextReq, more: more, tab: tab,
+        fetchedAt: fetchedAt, items: items, nextReq: nextReq, more: more, tab: tab, dates: dateFilter,
         scrollY: window.scrollY, current: view[current] ? view[current].id : null
       }));
     } catch (e) { /* storage full or blocked: the page still works */ }
@@ -782,6 +826,7 @@
     more = !!d.more;
     fetchedAt = d.fetchedAt;
     if (['all', 'reels', 'posts'].indexOf(d.tab) >= 0) setTab(d.tab);
+    if (Dates.valid(d.dates || null)) { dateFilter = d.dates || null; datePicker.set(dateFilter); }
     rebuild();
     current = view.findIndex(function (it) { return it.id === d.current; });
     setState(more ? 'idle' : 'end');

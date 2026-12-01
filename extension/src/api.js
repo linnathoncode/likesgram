@@ -70,7 +70,7 @@
     p.resolve(e.data);
   });
 
-  async function ask(next, fresh) {
+  async function ask(next, fresh, range) {
     await connect();
     return new Promise(function (resolve, reject) {
       var id = ++seq;
@@ -79,7 +79,7 @@
         reject(new Error('Instagram took too long to answer. Retry in a moment.'));
       }, 40000);
       pending.set(id, { resolve: resolve, timer: timer });
-      frame.contentWindow.postMessage({ likesgram: 'liked', id: id, next: next || null, fresh: !!fresh }, IG);
+      frame.contentWindow.postMessage({ likesgram: 'liked', id: id, next: next || null, fresh: !!fresh, range: range || null }, IG);
     });
   }
 
@@ -89,12 +89,14 @@
     return err;
   }
 
-  // One page of liked posts. `next` is the next-page request from the previous page (null for the first).
-  async function likedPage(next) {
+  // One page of liked posts. `next` is the next-page request from the previous page (null for the
+  // first). `range` ({ start, end } in unix seconds, -1 for open) limits the first page, and so the
+  // pages after it, to posts liked in those dates.
+  async function likedPage(next, range) {
     var page = null, problem = null;
     for (var attempt = 0; attempt < 2 && !page; attempt++) {
       // A second attempt re-reads the request tokens, in case they expired.
-      var r = await ask(next, attempt > 0);
+      var r = await ask(next, attempt > 0, next ? null : range);
       if (r.login || /\/accounts\/login/.test(r.url || '')) throw loginError();
       if (r.error) throw new Error(r.error);
       if (r.status === 429) throw new Error('Instagram asked Likesgram to slow down. Wait a few minutes, then retry.');
@@ -108,7 +110,7 @@
       page = parsed;
     }
     if (!page) throw new Error(problem);
-    if (!next && !page.items.length && !page.next) {
+    if (!next && !range && !page.items.length && !page.next) {
       console.warn('Likesgram: no liked posts found in the first answer', page);
       throw new Error('Instagram’s Likes screen answered, but Likesgram found no posts in it. Its format may have changed. Open the console (F12) for details.');
     }
