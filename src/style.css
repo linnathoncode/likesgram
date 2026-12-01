@@ -40,6 +40,8 @@ details { margin-top: 16px; color: var(--muted); }
 summary { cursor: pointer; color: var(--text); }
 details ol { padding-left: 20px; }
 .fineprint { font-size: 13px; margin-top: 20px; }
+.direct-only { display: none; }
+.direct .direct-only { display: block; }
 code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 
 /* ---------- toolbar ---------- */

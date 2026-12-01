@@ -1,19 +1,32 @@
-/* Likesgram viewer: loads an Instagram likes export and shows each post as a full-screen embed. */
+/*
+ * Likesgram viewer: loads an Instagram likes export and shows each post full screen.
+ *
+ * Two modes:
+ *  - Site mode (index.html served normally): Instagram's public embed for each post.
+ *  - Extension mode (index.html opened as the Chrome extension page): the real Instagram
+ *    post page, signed in with this browser's own Instagram session. extension/frame.js runs
+ *    inside those pages to report status and to play/pause video as you scroll.
+ */
 (function () {
   'use strict';
 
   var P = window.LikesParser;
   var Z = window.LikesZip;
 
-  // Tuning. Loading many embeds quickly can get rate limited, so only a few are live at once.
-  var LOAD_AHEAD = 3;          // embeds loaded after the current one
-  var LOAD_BEHIND = 1;         // embeds loaded before it
-  var KEEP_AHEAD = 6;          // further than this, embeds are unloaded to save memory
-  var KEEP_BEHIND = 3;
-  var LOAD_GAP_MS = 400;       // spacing between background embed loads
-  var SETTLE_MS = 180;         // wait for scrolling to settle before loading the current post
-  var UNAVAILABLE_MS = 8000;   // after the frame loads, how long to wait for Instagram's "rendered" message
-  var NO_LOAD_MS = 25000;      // frame never finished loading at all
+  var DIRECT = location.protocol === 'chrome-extension:' &&
+    !!(window.chrome && chrome.declarativeNetRequest && chrome.tabs);
+  var IG_ORIGIN = 'https://www.instagram.com';
+
+  // Tuning. Loading many pages quickly can get rate limited, so only a few are live at once.
+  // Full Instagram pages are much heavier than embeds, so extension mode keeps fewer around.
+  var LOAD_AHEAD = DIRECT ? 1 : 3;      // frames loaded after the current one
+  var LOAD_BEHIND = 1;                  // frames loaded before it
+  var KEEP_AHEAD = DIRECT ? 2 : 6;      // further than this, frames are unloaded to save memory
+  var KEEP_BEHIND = DIRECT ? 1 : 3;
+  var LOAD_GAP_MS = DIRECT ? 800 : 400; // spacing between background loads
+  var SETTLE_MS = 180;                  // wait for scrolling to settle before loading the current post
+  var UNAVAILABLE_MS = DIRECT ? 15000 : 8000; // after the frame loads, how long to wait for a "rendered" signal
+  var NO_LOAD_MS = 25000;               // frame never finished loading at all
 
   var STORE_POSTS = 'likesgram:posts:v1';
   var STORE_STATE = 'likesgram:state:v1';
@@ -30,7 +43,7 @@
   var settleTimer = null;
   var queueTimer = null;
   var queue = [];
-  var embedProtocolSeen = false; // true once any embed has reported that it rendered
+  var statusSeen = false;        // true once any frame has reported that it rendered
   var unavailable = new Set();   // post ids that failed this session
 
   // ---------- storage (best effort; the page works without it) ----------
@@ -271,17 +284,21 @@
     return el('div', 'frame-placeholder', 'Loading…');
   }
 
+  // A "can't be shown" card stays until Try again. A "log in" card is retried whenever the post
+  // comes back into the load window, so logging in and scrolling on is enough.
+  function isFinal(s) { return s.dataset.state === 'unavailable'; }
+
   function mount(i) {
     var s = slides[i];
     if (!s) return;
     fill(i);
-    if (s._frame || s.dataset.state === 'unavailable') return;
+    if (s._frame || isFinal(s)) return;
     var post = view[i];
     if (unavailable.has(post.id)) { showUnavailable(s, post); return; }
 
     var f = document.createElement('iframe');
     f.className = 'embed';
-    f.src = P.embedUrl(post);
+    f.src = DIRECT ? P.postUrl(post) : P.embedUrl(post);
     f.title = (post.kind === 'reel' ? 'Reel' : 'Post') + (post.author ? ' by @' + post.author : '');
     f.allow = 'autoplay; encrypted-media; picture-in-picture; clipboard-write; fullscreen';
     f.setAttribute('allowfullscreen', '');
@@ -294,10 +311,12 @@
       clearTimeout(noLoad);
       if (s._frame !== f || s.dataset.state !== 'loading') return;
       s.dataset.state = 'loaded';
-      // Instagram's embed page posts a MEASURE message once the post has rendered. Private or deleted
-      // posts don't get that far. Only judge by this once some embed has proven the message still exists.
+      // Site mode: Instagram's embed posts a MEASURE message once the post has rendered.
+      // Extension mode: extension/frame.js posts "ready" once the post's media is on the page.
+      // Private or deleted posts never get there. Only judge by this once some frame has proven
+      // the signal still arrives, so a change on Instagram's side can't turn every post into a card.
       s._waitTimer = setTimeout(function () {
-        if (s._frame === f && s.dataset.state === 'loaded' && embedProtocolSeen) markUnavailable(s, post);
+        if (s._frame === f && s.dataset.state === 'loaded' && statusSeen) markUnavailable(s, post);
       }, UNAVAILABLE_MS);
     });
 
@@ -320,14 +339,24 @@
     showUnavailable(s, post);
   }
 
-  function showUnavailable(s, post) {
+  function showUnavailable(s, post, needsLogin) {
     clearTimeout(s._waitTimer);
     s._frame = null;
-    s.dataset.state = 'unavailable';
+    s.dataset.state = needsLogin ? 'login' : 'unavailable';
     var c = el('div', 'unavailable');
-    c.appendChild(el('p', 'unavailable-title', 'This post can’t be shown here'));
-    c.appendChild(el('p', 'muted', 'It may be private, deleted, or Instagram is slowing down embeds for a moment.'));
-    c.appendChild(openLink(post, 'button'));
+    if (needsLogin) {
+      c.appendChild(el('p', 'unavailable-title', 'Log in to Instagram in this browser'));
+      c.appendChild(el('p', 'muted', 'Likesgram uses your normal Instagram login. Log in at instagram.com in another tab, then try again.'));
+      var login = el('a', 'button', 'Open instagram.com ↗');
+      login.href = IG_ORIGIN + '/accounts/login/';
+      login.target = '_blank';
+      login.rel = 'noopener noreferrer';
+      c.appendChild(login);
+    } else {
+      c.appendChild(el('p', 'unavailable-title', 'This post can’t be shown here'));
+      c.appendChild(el('p', 'muted', 'It may be private, deleted, or Instagram is slowing things down for a moment.'));
+      c.appendChild(openLink(post, 'button'));
+    }
     var retry = el('button', 'link', 'Try again');
     retry.type = 'button';
     retry.addEventListener('click', function () {
@@ -340,22 +369,72 @@
     s._box.appendChild(c);
   }
 
+  function slideForSource(source) {
+    for (var i = Math.max(0, current - KEEP_BEHIND - 1); i <= Math.min(slides.length - 1, current + KEEP_AHEAD + 1); i++) {
+      if (slides[i]._frame && slides[i]._frame.contentWindow === source) return slides[i];
+    }
+    return null;
+  }
+
+  function tell(s, msg) {
+    if (!DIRECT || !s || !s._frame || !s._frame.contentWindow) return;
+    try { s._frame.contentWindow.postMessage({ likesgram: msg }, IG_ORIGIN); } catch (e) { /* frame navigating */ }
+  }
+
+  // Extension mode: only the current post plays; the ones loaded around it stay paused.
+  function syncPlayback() {
+    for (var i = Math.max(0, current - KEEP_BEHIND - 1); i <= Math.min(slides.length - 1, current + KEEP_AHEAD + 1); i++) {
+      if (slides[i]._frame) tell(slides[i], i === current ? 'activate' : 'deactivate');
+    }
+  }
+
+  var lastFeedScroll = 0;
+  feed.addEventListener('scroll', function () { lastFeedScroll = Date.now(); }, { passive: true });
+
   window.addEventListener('message', function (e) {
     if (!/^https:\/\/(www\.)?instagram\.com$/.test(e.origin)) return;
     var data = e.data;
+    var s;
+
+    // Messages from extension/frame.js inside a real Instagram page.
+    if (DIRECT && data && typeof data === 'object' && typeof data.likesgram === 'string') {
+      s = slideForSource(e.source);
+      if (!s) return;
+      var i = Number(s.dataset.i);
+      switch (data.likesgram) {
+        case 'ready':
+          statusSeen = true;
+          clearTimeout(s._waitTimer);
+          s.dataset.state = 'ok';
+          tell(s, i === current ? 'activate' : 'deactivate');
+          // Logged in now: retry nearby posts that showed the "log in" card.
+          for (var k = Math.max(0, current - LOAD_BEHIND); k <= Math.min(slides.length - 1, current + LOAD_AHEAD); k++) {
+            if (slides[k].dataset.state === 'login') mount(k);
+          }
+          break;
+        case 'unavailable': markUnavailable(s, view[i]); break;
+        case 'login': showUnavailable(s, view[i], true); break;
+        case 'key':
+          if (i === current) handleKey(data.key);
+          break;
+        case 'wheel':
+          // Ignore if the feed is already moving: the scroll chained out of the frame on its own.
+          if (i === current && Date.now() - lastFeedScroll > 250) go(data.dir > 0 ? 1 : -1);
+          break;
+      }
+      return;
+    }
+
+    // Instagram's public embed (site mode).
     if (typeof data === 'string') { try { data = JSON.parse(data); } catch (err) { return; } }
     if (!data || data.type !== 'MEASURE') return;
-    embedProtocolSeen = true;
-    for (var i = Math.max(0, current - KEEP_BEHIND); i <= Math.min(slides.length - 1, current + KEEP_AHEAD); i++) {
-      var s = slides[i];
-      if (s._frame && s._frame.contentWindow === e.source) {
-        clearTimeout(s._waitTimer);
-        s.dataset.state = 'ok';
-        var h = data.details && Number(data.details.height);
-        if (h > 0) s._frame.style.height = Math.ceil(h) + 'px';
-        return;
-      }
-    }
+    s = slideForSource(e.source);
+    if (!s) return;
+    statusSeen = true;
+    clearTimeout(s._waitTimer);
+    s.dataset.state = 'ok';
+    var h = data.details && Number(data.details.height);
+    if (h > 0) s._frame.style.height = Math.ceil(h) + 'px';
   });
 
   // ---------- current position and the load window ----------
@@ -368,6 +447,7 @@
     $('counter').textContent = (i + 1).toLocaleString() + ' / ' + view.length.toLocaleString();
     // Fill nearby slides right away so headers show while scrolling; load embeds once scrolling settles.
     for (var k = i - 2; k <= i + 4; k++) fill(k);
+    syncPlayback();
     clearTimeout(settleTimer);
     settleTimer = setTimeout(updateWindow, SETTLE_MS);
   }
@@ -389,7 +469,7 @@
     while (queue.length) {
       var k = queue.shift();
       var s = slides[k];
-      if (s && !s._frame && s.dataset.state !== 'unavailable') {
+      if (s && !s._frame && !isFinal(s)) {
         mount(k);
         if (queue.length) queueTimer = setTimeout(drainQueue, LOAD_GAP_MS);
         return;
@@ -457,20 +537,22 @@
   $('load-new').addEventListener('click', function () { $('file-input').click(); });
   $('file-input').addEventListener('change', function () { openFiles(this.files); this.value = ''; });
 
+  function handleKey(key) {
+    switch (key) {
+      case 'ArrowDown': case 'j': case 'PageDown': case ' ': go(1); return true;
+      case 'ArrowUp': case 'k': case 'PageUp': go(-1); return true;
+      case 'Home': jumpTo(0, false); return true;
+      case 'End': jumpTo(view.length - 1, false); return true;
+      case 'o': window.open(P.postUrl(view[current]), '_blank', 'noopener'); return true;
+      default: return false;
+    }
+  }
+
   document.addEventListener('keydown', function (e) {
     if (feed.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
     var tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-    var handled = true;
-    switch (e.key) {
-      case 'ArrowDown': case 'j': case 'PageDown': case ' ': go(1); break;
-      case 'ArrowUp': case 'k': case 'PageUp': go(-1); break;
-      case 'Home': jumpTo(0, false); break;
-      case 'End': jumpTo(view.length - 1, false); break;
-      case 'o': window.open(P.postUrl(view[current]), '_blank', 'noopener'); break;
-      default: handled = false;
-    }
-    if (handled) e.preventDefault();
+    if (handleKey(e.key)) e.preventDefault();
   });
 
   // Drag and drop anywhere on the page.
@@ -498,6 +580,30 @@
 
   // ---------- start ----------
 
+  // Extension mode: Instagram pages refuse to be shown inside other pages (X-Frame-Options and
+  // CSP frame-ancestors). Lift that, for frames inside this tab only, for as long as the tab is open.
+  async function allowFramingInThisTab() {
+    var tab = await chrome.tabs.getCurrent();
+    if (!tab || tab.id == null || tab.id < 1) throw new Error('Open Likesgram in its own tab (click the extension icon).');
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [tab.id],
+      addRules: [{
+        id: tab.id,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          responseHeaders: [
+            { header: 'x-frame-options', operation: 'remove' },
+            { header: 'content-security-policy', operation: 'remove' }
+          ]
+        },
+        condition: { tabIds: [tab.id], resourceTypes: ['sub_frame'], requestDomains: ['instagram.com'] }
+      }]
+    });
+  }
+
+  if (DIRECT) document.documentElement.classList.add('direct');
+
   var savedState = storeGet(STORE_STATE);
   if (savedState && typeof savedState === 'object') {
     if (['newest', 'oldest', 'shuffle'].indexOf(savedState.order) >= 0) state.order = savedState.order;
@@ -505,5 +611,11 @@
     if (typeof savedState.currentId === 'string') state.currentId = savedState.currentId;
   }
   posts = loadPosts();
-  if (posts.length) showViewer(); else showWelcome();
+  (DIRECT ? allowFramingInThisTab() : Promise.resolve()).then(function () {
+    if (posts.length) showViewer(); else showWelcome();
+  }, function (err) {
+    console.error(err);
+    showWelcome();
+    showError('Could not set up the extension: ' + err.message);
+  });
 })();

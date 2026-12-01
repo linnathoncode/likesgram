@@ -19,6 +19,21 @@ No login, no API, no scraping. The export is read in your browser and never uplo
 
 The list and your position are saved in the browser's local storage, so reopening the page brings you back to the post you were on. Opening a new export replaces the list.
 
+## Chrome extension: real Instagram pages with your login
+
+Instagram's public embed often makes you tap to play reels, and some reels won't play in it at all. The extension shows each liked post as the normal Instagram page instead, signed in with the Instagram login already in your browser, so videos play in Instagram's own player.
+
+1. Make sure you're logged in at instagram.com in Chrome (or Edge, Brave, Arc).
+2. Go to `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick this folder (the one with `manifest.json`).
+3. Click the Likesgram icon in the toolbar. The viewer opens in its own tab; drop your export there. It keeps its own saved list and position, separate from the site version.
+
+What it does:
+
+- Instagram pages normally refuse to be shown inside other pages. The extension lifts that **only for frames inside the Likesgram tab**, for as long as that tab is open. Your normal Instagram tabs are untouched.
+- `extension/frame.js` runs inside those framed posts only (it does nothing in ordinary Instagram tabs). It plays the current post's video, pauses the ones loaded around it, tells the viewer when a post can't be shown or you're logged out, and passes arrow keys and scrolling back to the feed after you click into a post.
+- It loads the current post plus one ahead and one behind, since full Instagram pages are heavier than embeds.
+- No Instagram API calls and no automation: to Instagram it's you opening posts one by one.
+
 ### Controls
 
 | Key | Action |
@@ -43,9 +58,11 @@ Tuning constants (load window, delays) are at the top of `src/app.js`.
 ## Limits
 
 - The export is a snapshot. New likes need a new export.
-- Embedded reels may need a tap to play or unmute.
+- Site version: embedded reels may need a tap to play or unmute. Extension: videos start muted until you've clicked or pressed a key in the tab (a browser rule), and Instagram's page layout inside the frame is whatever Instagram serves at that width.
 - Loading many embeds quickly can get slowed down by Instagram for a while; the load window keeps this rare. Slides hit by it show the fallback card; *Try again* reloads them.
-- The export's field names were taken from known export layouts, not yet checked against a current real export. If your export opens with "No liked posts found", the layout has changed: share the structure of `liked_posts.json` (with the links removed) and update `src/parser.js`.
+- The parser was checked against a real export from December 2026 (newer layout: every post had a link, username and time). If a future export opens with "No liked posts found", the layout has changed again: look at the structure of `liked_posts.json` and update `src/parser.js`.
+
+Files: `index.html` and `src/` are shared by both versions. `manifest.json` and `extension/` are only used by the extension.
 
 ## Development
 
