@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Likesgram</title>
+  <link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+  <!-- Shown until an export is loaded -->
+  <section id="welcome" class="welcome" hidden>
+    <div class="welcome-card">
+      <h1>Likesgram</h1>
+      <p>Scroll through the Instagram posts and reels you've liked, one at a time.</p>
+      <label id="dropzone" class="dropzone" tabindex="0">
+        <input id="file-input" type="file" accept=".json,.zip,application/json,application/zip" multiple hidden>
+        <strong>Drop your Instagram export here</strong>
+        <span>the .zip, or <code>liked_posts.json</code> from inside it</span>
+        <span class="button">Choose file</span>
+      </label>
+      <p id="load-error" class="error" role="alert" hidden></p>
+      <details>
+        <summary>How do I get the export?</summary>
+        <ol>
+          <li>Instagram → Accounts Center → <em>Your information and permissions</em> → <em>Download your information</em>.</li>
+          <li>Pick your account, choose <em>Some of your information</em> and tick only <em>Likes</em>.</li>
+          <li>Format: <strong>JSON</strong>. Date range: <em>All time</em>. Media quality doesn't matter.</li>
+          <li>When the email arrives, download the .zip and drop it above.</li>
+        </ol>
+      </details>
+      <p class="fineprint">The file is read in this browser only. Nothing is uploaded.</p>
+    </div>
+  </section>
+
+  <!-- The viewer -->
+  <header id="toolbar" class="toolbar" hidden>
+    <span id="counter" class="counter" aria-live="polite"></span>
+    <div class="toolbar-actions">
+      <select id="order" aria-label="Order">
+        <option value="newest">Newest first</option>
+        <option value="oldest">Oldest first</option>
+        <option value="shuffle">Shuffled</option>
+      </select>
+      <button id="reshuffle" type="button" title="Shuffle again" aria-label="Shuffle again">⤮</button>
+      <input id="jump-date" type="date" aria-label="Jump to date" title="Jump to date">
+      <button id="load-new" type="button" title="Open another export">Open…</button>
+    </div>
+  </header>
+  <main id="feed" class="feed" tabindex="-1" hidden></main>
+
+  <div id="drop-overlay" class="drop-overlay" hidden>Drop to open this export</div>
+
+  <script src="src/parser.js"></script>
+  <script src="src/zip.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>

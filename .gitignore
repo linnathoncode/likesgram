@@ -1,0 +1,10 @@
+# Your Instagram export is personal data: keep it out of the repo.
+*.zip
+liked_posts*.json
+your_instagram_activity/
+instagram-*/
+exports/
+!test/fixtures/*.json
+
+node_modules/
+.DS_Store
