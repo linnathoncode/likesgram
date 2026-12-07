@@ -7,8 +7,6 @@
  * i.e. a list of keys and a list of values. Each liked post is one of those maps, and the
  * request for the next page appears as
  *   (dmi, "com.instagram.privacy.activity_center.liked_next", (f4i, (dkc, "page_size", ...), (dkc, "9", ...)))
- *
- * Pure functions with no browser APIs, so the tests run them under Node.
  */
 (function (root) {
   'use strict';
@@ -150,6 +148,5 @@
   }
 
   var api = { parseExpr: parseExpr, parseLikesAnswer: parseLikesAnswer };
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.LikesFeed = api;
+  root.LikesFeed = api;
 })(typeof self !== 'undefined' ? self : this);

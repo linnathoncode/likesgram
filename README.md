@@ -4,13 +4,7 @@ A Chrome extension for browsing the Instagram posts and reels you've liked. They
 
 ## Install
 
-1. Build it (Node 18+, no dependencies):
-
-   ```bash
-   npm run build
-   ```
-
-2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `dist/likesgram`.
+Download or clone this repo, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the repo folder. After pulling changes, hit reload on the extension card.
 
 ## Use it
 
@@ -30,9 +24,9 @@ Your list is saved between visits. When you open likesgram again, it only checks
 
 ## How it works
 
-- **Likes** come from Instagram's own Likes screen (*Your activity → Likes*), requested by a hidden instagram.com frame (`extension/bridge.js`) and read by `extension/src/feed.js`.
-- **Posts** open as the real Instagram page in a frame. `extension/frame.js` hides everything but the post and lays it out to fill the viewer.
-- **Saved list:** `extension/src/cache.js` keeps your likes per account and merges in changes.
+- **Likes** come from Instagram's own Likes screen (*Your activity → Likes*), requested by a hidden instagram.com frame (`bridge.js`) and read by `src/feed.js`.
+- **Posts** open as the real Instagram page in a frame. `frame.js` hides everything but the post and lays it out to fill the viewer.
+- **Saved list:** `src/cache.js` keeps your likes per account and merges in changes.
 - To show Instagram inside its tab with your login, likesgram changes a few request headers for that tab only. Your normal Instagram tabs aren't affected.
 
 ## Limits
@@ -40,12 +34,3 @@ Your list is saved between visits. When you open likesgram again, it only checks
 - It copies an internal Instagram screen, so it can break whenever Instagram changes. The console (F12) logs what went wrong.
 - Automated access is against Instagram's terms. likesgram keeps requests close to what scrolling the Likes screen yourself would make.
 - Posts are the real Instagram page, so liking, commenting and sharing in the viewer happen on your account, as on instagram.com.
-
-## Development
-
-```bash
-npm test
-npm run build
-```
-
-`extension/` is the extension as Chrome loads it; `scripts/build.js` packages it into `dist/`.

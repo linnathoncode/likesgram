@@ -7,8 +7,6 @@
  * show up before the first cached post, unliked posts are missing between cached ones, and
  * every post it passes comes with a fresh thumbnail link (Instagram's links stop working at
  * the time in their `oe=` parameter).
- *
- * mergePage and the expiry helpers are pure, so the tests run them under Node.
  */
 (function (root) {
   'use strict';
@@ -85,6 +83,5 @@
   }
 
   var api = { expiresAt: expiresAt, isStale: isStale, mergePage: mergePage, load: load, save: save };
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.LikesCache = api;
+  root.LikesCache = api;
 })(typeof self !== 'undefined' ? self : this);

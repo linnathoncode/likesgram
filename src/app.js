@@ -2,7 +2,7 @@
  * Likesgram: the posts and reels you've liked, as a grid, fetched the way instagram.com's own
  * Likes screen fetches them (through bridge.js), with this browser's Instagram login.
  * Click a post to open the full-screen viewer, which shows each post as the real Instagram post
- * page (extension/frame.js runs inside those). Back (the button, Esc, or the browser's Back)
+ * page (frame.js runs inside those). Back (the button, Esc, or the browser's Back)
  * returns to the grid where you were.
  */
 (function () {
