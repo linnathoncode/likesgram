@@ -59,28 +59,31 @@
 
   // ---------- fit mode: show only the post card ----------
   //
-  // The viewer shows this page scaled to fit. Instagram's own page chrome (the icon bar on the
-  // left, "More posts from ...", the floating Messages button) would show around and over the
-  // post, so the card (media plus side panel) is pinned at the size it had in the page, with
-  // black around it, and pinned page chrome is hidden. The card's size goes to the viewer, which
-  // scales exactly that. Dialogs Instagram opens later (who liked, share) still show on top.
+  // The viewer shows this page scaled to fit, cropped to the post card (media plus side panel).
+  // The card stays where Instagram laid it out, at its own size. Everything else is hidden
+  // around it: each sibling on the way up from the card to <body> (the top bar, "More posts
+  // from ...") and pinned page chrome (the icon bar, the floating Messages button). Hidden with
+  // visibility, nothing moves, and hidden parts can't be seen, clicked or scrolled. The page
+  // can't scroll either. The card's box on screen goes to the viewer whenever it changes (a
+  // photo loading, a carousel slide, Instagram re-rendering), and the viewer centres exactly
+  // that box. Dialogs Instagram opens later (who liked, share) still show.
   var FIT_CSS =
-    'html, body { overflow: hidden !important; background: #000 !important; }' +
-    '[data-lg-hide] { display: none !important; }' +
-    '[data-lg-post] { position: fixed !important; top: 0 !important; left: 50% !important;' +
-    ' transform: translateX(-50%) !important; margin: 0 !important; z-index: 1 !important;' +
-    ' width: var(--lg-w) !important; height: var(--lg-h) !important; max-width: none !important;' +
-    ' box-sizing: border-box !important; box-shadow: 0 0 0 100vmax #000 !important; }';
+    // :root:root and :root > body outrank Instagram's own overflow-y: scroll !important on <html>.
+    ':root:root, :root > body { overflow: hidden !important; background: #000 !important; }' +
+    '[data-lg-chain] { background: transparent !important; }' +
+    '[data-lg-hide] { visibility: hidden !important; pointer-events: none !important; }' +
+    '[data-lg-hide] [role="dialog"] { visibility: visible !important; pointer-events: auto !important; }';
   var fitStyle = null;
   var post = null;
-  var sentSize = '';
+  var sentCard = '';
+  var lockY = 0;
+  var cardObserver = null;
 
   function setFit(fit) {
     if (fit && !fitStyle) {
       fitStyle = document.createElement('style');
       fitStyle.textContent = FIT_CSS;
       (document.head || document.documentElement).appendChild(fitStyle);
-      window.scrollTo(0, 0);
       isolate();
     } else if (!fit && fitStyle) {
       fitStyle.remove();
@@ -101,8 +104,25 @@
     return null;
   }
 
-  // Hides pinned (fixed/sticky) page chrome that isn't the card and isn't a dialog.
-  function hideChrome() {
+  // Hides every sibling on the way up from the card to <body>. Cheap, so it runs whenever the
+  // page changes (Instagram adds containers for menus and dialogs as you go).
+  function hideAround() {
+    var p = post;
+    if (!fitStyle || !p || !p.isConnected) return;
+    for (var n = p; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (n !== p) n.setAttribute('data-lg-chain', '');
+      var parent = n.parentElement;
+      if (!parent) break;
+      for (var s = parent.firstElementChild; s; s = s.nextElementSibling) {
+        if (s === n || s.hasAttribute('data-lg-hide') || /^(SCRIPT|STYLE|LINK)$/.test(s.tagName)) continue;
+        s.setAttribute('data-lg-hide', '');
+      }
+    }
+  }
+
+  // Hides pinned (fixed/sticky) page chrome inside the card's ancestors that isn't the card or a
+  // dialog. Looks at every element, so it only runs a few times.
+  function hidePinned() {
     var p = post;
     if (!fitStyle || !p || !p.isConnected) return;
     document.querySelectorAll('body *').forEach(function (e) {
@@ -113,33 +133,72 @@
     });
   }
 
-  function unisolate() {
-    document.querySelectorAll('[data-lg-hide]').forEach(function (e) { e.removeAttribute('data-lg-hide'); });
-    if (post) post.removeAttribute('data-lg-post');
-    post = null;
-    sentSize = '';
+  // Sends the card's box on screen to the viewer when it changes. If the card doesn't fit below
+  // its place on the page, the page is scrolled (and held there) so the card starts at the top.
+  function measure() {
+    var p = post;
+    if (!fitStyle || !p || !p.isConnected) return;
+    var r = p.getBoundingClientRect();
+    var top = Math.round(r.top + window.scrollY);
+    var want = top + r.height > window.innerHeight ? top : 0;
+    if (want !== lockY || window.scrollY !== lockY) {
+      lockY = want;
+      window.scrollTo(0, lockY);
+      r = p.getBoundingClientRect();
+    }
+    var card = {
+      x: Math.round(r.left), y: Math.round(r.top),
+      w: Math.round(r.width), h: Math.round(Math.min(r.height, window.innerHeight - r.top))
+    };
+    var key = card.x + ',' + card.y + ',' + card.w + ',' + card.h;
+    if (key === sentCard) return;
+    sentCard = key;
+    send('card', card);
   }
 
+  var measureFrame = 0;
+  function measureSoon() {
+    if (!measureFrame) measureFrame = requestAnimationFrame(function () { measureFrame = 0; measure(); });
+  }
+  window.addEventListener('resize', measureSoon);
+  // Instagram (or a focus change) may scroll the page; keep it where the card is in view.
+  window.addEventListener('scroll', function () {
+    if (fitStyle && post && window.scrollY !== lockY) window.scrollTo(0, lockY);
+  }, { passive: true });
+
+  function unisolate() {
+    document.querySelectorAll('[data-lg-hide]').forEach(function (e) { e.removeAttribute('data-lg-hide'); });
+    document.querySelectorAll('[data-lg-chain]').forEach(function (e) { e.removeAttribute('data-lg-chain'); });
+    if (post) post.removeAttribute('data-lg-post');
+    if (cardObserver) cardObserver.disconnect();
+    cardObserver = null;
+    post = null;
+    sentCard = '';
+    lockY = 0;
+  }
+
+  // Runs on every batch of page changes: finds the card (again, if Instagram replaced it),
+  // keeps what's around it hidden and its box up to date.
   function isolate() {
     if (!fitStyle) return;
-    if (post && post.isConnected) return;
+    if (post && post.isConnected) {
+      hideAround();
+      measureSoon();
+      return;
+    }
     unisolate();
     var p = findPost();
     if (!p) return;
-    var r = p.getBoundingClientRect();
-    var w = Math.round(r.width), h = Math.round(r.height);
-    p.style.setProperty('--lg-w', w + 'px');
-    p.style.setProperty('--lg-h', h + 'px');
     p.setAttribute('data-lg-post', '');
     post = p;
-    hideChrome();
-    setTimeout(hideChrome, 1500); // Instagram adds some floating buttons a little later
-    setTimeout(hideChrome, 4000);
-    var size = w + 'x' + h;
-    if (size !== sentSize) {
-      sentSize = size;
-      send('size', { w: w, h: h });
-    }
+    hideAround();
+    hidePinned();
+    setTimeout(hidePinned, 1500); // Instagram adds some floating buttons a little later
+    setTimeout(hidePinned, 4000);
+    cardObserver = new ResizeObserver(measureSoon);
+    cardObserver.observe(p);
+    measureSoon();
+    setTimeout(measureSoon, 300); // the scrollbar going away can shift the card sideways
   }
 
   function send(msg, extra) {
@@ -293,6 +352,7 @@
     for (; el && el !== document; el = el.parentNode) {
       if (el.nodeType !== 1) continue;
       var isRoot = el === document.scrollingElement;
+      if (isRoot && fitStyle) continue; // the page itself is held still in fit mode
       var oy = isRoot ? 'auto' : getComputedStyle(el).overflowY;
       if (!/(auto|scroll)/.test(oy) || el.scrollHeight <= el.clientHeight + 1) continue;
       if (dir > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;

@@ -1,7 +1,8 @@
 /*
  * Likesgram styles: Instagram's layout (profile-style tabs over a 3-column grid, a post viewer)
  * on the portfolio design system (../design-system/DESIGN_SYSTEM.md): porcelain neutrals with
- * paper grain, Inter + Martian Mono, one accent taken from the logo gradient, engraved press.
+ * paper grain, Inter + Martian Mono, one accent taken from the logo gradient. Controls are flat,
+ * as on Instagram: pressing dims and shrinks them slightly instead of an engraved press.
  */
 
 /* ---------- fonts (bundled, latin + latin-ext) ---------- */
@@ -45,9 +46,9 @@
   --accent: #B8336A;
   --signal: #87502F;
   --surface-rim: rgb(255 255 255 / 80%);
-  --press-inset: inset 1px 1px 0 rgb(61 47 23 / 28%), inset -1px -1px 0 rgb(255 255 255 / 83%);
-  --press-inset-cta: inset 1px 1px 0 rgb(46 8 24 / 42%), inset -1px -1px 0 rgb(248 214 228 / 36%);
-  --raised-cta: inset 1px 1px 0 rgb(248 214 228 / 36%), inset -1px -1px 0 rgb(46 8 24 / 42%);
+  --press-inset: none;
+  --press-inset-cta: none;
+  --raised-cta: none;
 
   --ease: linear(0, 0.48 12.5%, 0.73 25%, 0.86 37.5%, 0.93 50%, 0.963 62.5%, 0.981 75%, 0.99 87.5%, 1);
   --grain: url("surface-grain.png");
@@ -72,9 +73,9 @@
     --accent: #D9628F;
     --signal: #FFC391;
     --surface-rim: rgb(255 255 255 / 7%);
-    --press-inset: inset 1px 1px 0 rgb(0 0 0 / 58%), inset -1px -1px 0 rgb(255 255 255 / 28%);
-    --press-inset-cta: inset 1px 1px 0 rgb(30 4 15 / 60%), inset -1px -1px 0 rgb(248 214 228 / 20%);
-    --raised-cta: inset 1px 1px 0 rgb(248 214 228 / 20%), inset -1px -1px 0 rgb(30 4 15 / 60%);
+    --press-inset: none;
+    --press-inset-cta: none;
+    --raised-cta: none;
     color-scheme: dark;
   }
 }
@@ -94,9 +95,9 @@
   --accent: #D9628F;
   --signal: #FFC391;
   --surface-rim: rgb(255 255 255 / 7%);
-  --press-inset: inset 1px 1px 0 rgb(0 0 0 / 58%), inset -1px -1px 0 rgb(255 255 255 / 28%);
-  --press-inset-cta: inset 1px 1px 0 rgb(30 4 15 / 60%), inset -1px -1px 0 rgb(248 214 228 / 20%);
-  --raised-cta: inset 1px 1px 0 rgb(248 214 228 / 20%), inset -1px -1px 0 rgb(30 4 15 / 60%);
+  --press-inset: none;
+  --press-inset-cta: none;
+  --raised-cta: none;
   color-scheme: dark;
 }
 
@@ -263,6 +264,11 @@ a:hover { text-decoration: underline; }
   content: "Image unavailable"; position: absolute; inset: 0; display: grid; place-items: center;
   color: var(--ink-3); font-size: 12px;
 }
+.tile.stale img { visibility: hidden; }
+.tile.stale::after {
+  content: ". + *"; position: absolute; inset: 0; display: grid; place-items: center;
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.3em; color: var(--signal); opacity: 0.7;
+}
 @media (max-width: 735px) {
   .wrap { padding-top: 2px; }
   .grid { gap: 2px; }
@@ -314,25 +320,38 @@ a:hover { text-decoration: underline; }
   display: flex; align-items: center; gap: 8px; pointer-events: none;
 }
 .vbar > * { pointer-events: auto; }
-.vbtn { width: 34px; height: 34px; font-size: 18px; }
+/* Viewer controls look like Instagram's video controls: round, translucent, white icons. */
+.vbtn {
+  width: 34px; height: 34px; font-size: 18px; border: 0; border-radius: 50%;
+  background: rgb(0 0 0 / 45%); color: #fff;
+}
+.vbtn:hover { background: rgb(38 38 38 / 75%); color: #fff; }
+.vbtn:active { background: rgb(38 38 38 / 75%); opacity: 0.7; }
 .vcount { flex: 1; text-align: center; font-family: var(--mono); font-size: 11px; color: var(--ink-3); pointer-events: none; font-variant-numeric: tabular-nums; }
 
 /* Volume: engraved rail with a Print Ink thumb and a mono readout. */
-.volume { display: flex; align-items: center; gap: 8px; }
+.volume {
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 10px 0 0; border-radius: 17px; background: rgb(0 0 0 / 45%);
+}
+.volume .vbtn { background: none; }
 .volume input {
-  -webkit-appearance: none; appearance: none; width: 96px; height: 9px; margin: 0; cursor: pointer;
-  border-radius: 3px; border: 1px solid var(--line-strong);
-  background: linear-gradient(to right, var(--ink-3) var(--fill, 0%), var(--sub) var(--fill, 0%));
-  box-shadow: inset 1px 1px 0 rgb(0 0 0 / 58%), inset -1px -1px 0 rgb(255 255 255 / 34%), inset 0 2px 2px rgb(0 0 0 / 30%);
+  -webkit-appearance: none; appearance: none; width: 88px; height: 16px; margin: 0; cursor: pointer;
+  background: transparent;
+}
+.volume input::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, #fff var(--fill, 0%), rgb(255 255 255 / 30%) var(--fill, 0%));
 }
 .volume input::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none; width: 15px; height: 15px; border-radius: 5px;
-  background: var(--cta); box-shadow: var(--raised-cta);
-  transition: background-color 120ms var(--ease), transform 120ms var(--ease);
+  -webkit-appearance: none; appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%;
+  background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 40%);
+  transition: transform 120ms var(--ease);
 }
-.volume input:hover::-webkit-slider-thumb { background: var(--cta-hover); }
-.volume input:active::-webkit-slider-thumb { background: var(--cta-press); box-shadow: var(--press-inset-cta); transform: scale(0.94); }
-.volume-value { font-family: var(--mono); font-size: 11px; color: var(--ink-2); min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.volume input:hover::-webkit-slider-thumb { transform: scale(1.15); }
+.volume input:active::-webkit-slider-thumb { transform: scale(1.25); }
+.volume input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
+.volume-value { font-family: var(--mono); font-size: 11px; color: #fff; min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) { .volume input { width: 64px; } .volume-value { display: none; } }
 
 .reel {

@@ -11,6 +11,7 @@
   var IG = 'https://www.instagram.com';
   var API = window.LikesApi;
   var Dates = window.LikesDates;
+  var Cache = window.LikesCache;
   var $ = function (id) { return document.getElementById(id); };
 
   // Tuning. Like-list pages are fetched only as you near the end of what's loaded, with a gap
@@ -32,7 +33,8 @@
   var FIT_MIN_WIDTH = 560;                // narrower than this: no scaling, phone layout as is
   var MAX_SCALE = 1.25;
   var SESSION_MAX_AGE = 3 * 3600 * 1000;  // Instagram's thumbnail links expire, so don't reuse old ones
-  var STORE = 'likesgram:session:v3';
+  var RECHECK_MS = 2 * 60 * 1000;        // reopened within this of the last check: don't check again yet
+  var STORE = 'likesgram:session:v4';
 
   var html = document.documentElement;
   var grid = $('grid'), sentinel = $('sentinel'), statusEl = $('status');
@@ -40,7 +42,16 @@
 
   var items = [];            // everything fetched so far, in the Likes screen's order
   var seen = new Set();
-  var nextReq = null, more = true, fetchedAt = 0;
+  // The like list is read by walking the Likes screen from the top (see "fetching" below).
+  var walkReq = null;         // request for the walk's next page (null: start at the top)
+  var walkPos = 0;            // items[0..walkPos) were confirmed by this walk: in order, fresh thumbnails
+  var walkFoundOld = false;   // the walk has reached posts that were already in the list
+  var walkStuck = false;      // a page brought nothing new: don't walk further
+  var tailReq = null;         // request for the page after the last listed post, saved on an earlier visit
+  var more = true, fetchedAt = 0, checkedAt = 0;
+  var account = null;         // Instagram user id: the saved list is per account
+  var listGen = 0;            // bumped when the list is emptied, so answers for the old list are dropped
+  var checking = false, pendingRebuild = false;
   var loading = false, lastLoad = 0, loadTimer = null;
   var state = 'idle', stateMsg = ''; // idle | loading | login | error | end
 
@@ -149,8 +160,11 @@
     img.decoding = 'async';
     img.alt = '';
     img.addEventListener('error', function () { a.classList.add('broken'); });
-    if (it.thumb) img.src = it.thumb; else a.classList.add('broken');
+    a._item = it;
     a.appendChild(img);
+    if (it.thumb && !Cache.isStale(it)) setThumb(a, it);
+    else if (it.thumb) a.classList.add('stale'); // link expired: a fresh one comes when the walk gets here
+    else a.classList.add('broken');
     if (it.kind === 'reel' || it.kind === 'video') a.appendChild(icon('reel', 'badge'));
     else if (it.kind === 'carousel') a.appendChild(icon('stack', 'badge'));
     if (it.user.name) {
@@ -166,9 +180,53 @@
     return a;
   }
 
+  function setThumb(a, it) {
+    a.classList.remove('stale', 'broken');
+    a._thumb = it.thumb;
+    a.querySelector('img').src = it.thumb;
+  }
+
+  // After a walk page: show the fresh thumbnail links on tiles already in the grid.
+  function refreshThumbs() {
+    var now = Date.now();
+    tiles.forEach(function (a) {
+      var it = a._item;
+      if (it.thumb && a._thumb !== it.thumb && !Cache.isStale(it, now)) setThumb(a, it);
+    });
+  }
+
+  // Index of the first tile whose top is at or below y on screen (tiles go down the page).
+  function firstTileBelow(y) {
+    var lo = 0, hi = tiles.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (tiles[mid].getBoundingClientRect().top < y) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
+  // Rebuilds the grid after posts were added above or removed, keeping the tile at the top of
+  // the screen where it was. At the very top it stays at the top, so new likes show.
+  function rebuildKeepingPlace() {
+    var anchorId = null, anchorTop = 0;
+    if (window.scrollY > 10) {
+      var headerH = document.querySelector('.top').offsetHeight;
+      for (var k = Math.max(0, firstTileBelow(headerH) - 3); k < tiles.length; k++) {
+        var r = tiles[k].getBoundingClientRect();
+        if (r.bottom > headerH) { anchorId = view[k].id; anchorTop = r.top; break; }
+      }
+    }
+    var cur = view[current] ? view[current].id : null;
+    rebuild();
+    current = cur ? view.findIndex(function (it) { return it.id === cur; }) : -1;
+    if (!anchorId) return;
+    var n = view.findIndex(function (it) { return it.id === anchorId; });
+    if (n >= 0) window.scrollBy(0, tiles[n].getBoundingClientRect().top - anchorTop);
+  }
+
   function updateCount() {
     $('count').textContent = items.length
-      ? items.length.toLocaleString() + (more ? '+' : '') + ' liked'
+      ? items.length.toLocaleString() + (more ? '+' : '') + ' liked' + (checking ? ' · checking' : '')
       : '';
   }
 
@@ -218,7 +276,7 @@
     var mode = s._mode || 'page';
     s._mode = mode;
     s._diag = null;
-    s._postSize = null;
+    s._card = null;
     var f = document.createElement('iframe');
     f.className = 'embed';
     // Reels open on their /p/ page: /reel/ shows the Reels feed with more reels after this one.
@@ -262,16 +320,15 @@
     var w = s._box.clientWidth, h = s._box.clientHeight;
     var fit = s._mode !== 'embed' && w >= FIT_MIN_WIDTH && h > 0;
     if (fit) {
-      // Once frame.js reports the post card's size, scale that card (pinned top centre in the
-      // page) to fit, and centre it; the black page around it is clipped by the box.
-      var pw = s._postSize ? s._postSize.w : PAGE_W;
-      var ph = s._postSize ? s._postSize.h : PAGE_H;
-      var scale = Math.min(w / pw, h / ph, MAX_SCALE);
+      // Once frame.js reports where the post card is in the page, scale that box to fit and
+      // centre it; the (blacked-out) page around it is clipped by the frame box.
+      var c = s._card || { x: 0, y: 0, w: PAGE_W, h: PAGE_H };
+      var scale = Math.min(w / c.w, h / c.h, MAX_SCALE);
       f.classList.add('fit');
       f.style.width = PAGE_W + 'px';
       f.style.height = PAGE_H + 'px';
-      f.style.left = Math.round((w - PAGE_W * scale) / 2) + 'px';
-      f.style.top = Math.round((h - ph * scale) / 2) + 'px';
+      f.style.left = Math.round((w - c.w * scale) / 2 - c.x * scale) + 'px';
+      f.style.top = Math.round((h - c.h * scale) / 2 - c.y * scale) + 'px';
       f.style.transform = 'scale(' + scale.toFixed(4) + ')';
     } else {
       f.classList.remove('fit');
@@ -452,9 +509,11 @@
         break;
       case 'unavailable': failed(s, view[i], 'the page says it isn’t available', data.diag); break;
       case 'login': failed(s, view[i], 'the page asked to log in', data.diag); break;
-      case 'size':
-        if (data.w > 100 && data.h > 100 && data.w <= PAGE_W && data.h <= PAGE_H * 2) {
-          s._postSize = { w: data.w, h: data.h };
+      case 'card':
+        // The post card's box in the page, in page pixels.
+        if (data.w > 100 && data.h > 100 && data.w <= PAGE_W && data.h <= PAGE_H &&
+            data.x >= 0 && data.y >= 0 && data.x + data.w <= PAGE_W + 1 && data.y + data.h <= PAGE_H + 1) {
+          s._card = { x: data.x, y: data.y, w: data.w, h: data.h };
           fitFrame(s);
         }
         break;
@@ -507,6 +566,13 @@
     queue = [];
     waitingFor = -1;
     unmountAll(); // post pages are heavy and may be playing; drop them
+    if (pendingRebuild) {
+      // The list changed while the viewer was open: redo the grid now.
+      pendingRebuild = false;
+      var curId = view[current] ? view[current].id : null;
+      rebuild();
+      current = curId ? view.findIndex(function (it) { return it.id === curId; }) : -1;
+    }
     viewer.hidden = true;
     html.classList.remove('viewing');
     var t = tiles[current];
@@ -533,7 +599,7 @@
     updateViewerBar();
     clearTimeout(settleTimer);
     settleTimer = setTimeout(updateWindow, SETTLE_MS);
-    if (i >= view.length - VIEWER_PRELOAD) loadMore();
+    if (i >= view.length - VIEWER_PRELOAD) loadMore(false, 'end');
     saveSoon();
   }
 
@@ -617,49 +683,146 @@
   }
 
   // ---------- fetching the like list ----------
+  //
+  // The Likes screen can only be read from the top, a page at a time: each page carries the
+  // request for the next. Likesgram walks it that way and merges each page into the list it
+  // already has (cache.js), so a saved list is brought up to date in place: new likes go on top,
+  // posts you unliked drop out and thumbnails get fresh links. The walk runs when you open the
+  // page until it reaches posts that were already saved ('top'), later only when you scroll near
+  // thumbnails whose links have expired ('stale'), and at the end of the list ('end'). Past the
+  // end of a saved list, a cursor saved on an earlier visit continues straight from there
+  // ('tail'), so a long list doesn't have to be walked again just to see older likes.
 
-  function loadMore(force) {
-    if (loading || !more) return;
+  function atWalkEnd() { return walkPos >= items.length; }
+  function idOf(it) { return it.id; }
+
+  // Which request a reason calls for: 'walk', 'tail', or null for nothing to do.
+  function jobFor(reason) {
+    if (reason === 'top') return 'walk';
+    if (reason === 'stale') return walkStuck ? null : 'walk';
+    if (atWalkEnd()) return more && !walkStuck ? 'walk' : null;
+    if (!more) return null;
+    return tailReq ? 'tail' : (walkStuck ? null : 'walk');
+  }
+
+  function loadMore(force, reason) {
+    reason = reason || (!walkFoundOld && !atWalkEnd() ? 'top' : 'end');
+    var job = jobFor(reason);
+    if (loading || !job) return;
     if (!force && (state === 'login' || state === 'error')) return;
     var wait = lastLoad + LOAD_GAP_MS - Date.now();
     if (wait > 0) {
       clearTimeout(loadTimer);
-      loadTimer = setTimeout(function () { loadMore(force); }, wait);
+      loadTimer = setTimeout(function () { loadMore(force, reason); }, wait);
       return;
     }
+    var gen = listGen;
+    var req = job === 'tail' ? tailReq : walkReq;
+    // Growing the list shows the loading signal; checking posts already shown happens quietly.
+    var quiet = !(job === 'tail' || atWalkEnd());
     loading = true;
+    checking = quiet;
     $('refresh').disabled = true;
-    setState('loading');
-    API.likedPage(nextReq, nextReq ? null : Dates.toRange(dateFilter)).then(function (page) {
+    if (quiet) updateCount(); else setState('loading');
+    API.likedPage(req, req ? null : Dates.toRange(dateFilter)).then(function (page) {
+      if (gen !== listGen) return;
       if (!items.length) fetchedAt = Date.now();
-      var fresh = page.items.filter(function (it) {
-        if (seen.has(it.id)) return false;
-        seen.add(it.id);
-        return true;
-      });
-      items = items.concat(fresh);
-      nextReq = page.next;
-      // A page with nothing new would just repeat; stop rather than loop.
-      more = page.more && fresh.length > 0;
-      addToView(fresh);
+      if (job === 'walk' && !req) checkedAt = Date.now();
+      var before = items.map(idOf);
+      if (job === 'tail') takeTail(page); else takeWalk(page);
+      showItems(before);
       setState(more ? 'idle' : 'end');
       saveSoon();
+      saveCacheSoon();
     }, function (err) {
+      if (gen !== listGen) return;
+      if (job === 'tail' && !(err && err.login)) {
+        // The cursor saved on an earlier visit no longer works: walk down to the end instead.
+        console.warn('Likesgram: the saved place in your likes no longer works; walking the list instead.', err);
+        tailReq = null;
+        setState(more ? 'idle' : 'end');
+        return;
+      }
       console.error(err);
       setState(err && err.login ? 'login' : 'error', (err && err.message) || String(err));
     }).then(function () {
+      if (gen !== listGen) return;
       loading = false;
+      checking = false;
+      updateCount();
       lastLoad = Date.now();
       $('refresh').disabled = false;
-      if (pendingReload) { pendingReload = false; lastLoad = 0; reload(); return; }
-      if (state !== 'idle') return;
-      if (viewerOpen) { if (current >= view.length - VIEWER_PRELOAD) loadMore(); }
+      if (state === 'login' || state === 'error') return;
+      if (!walkFoundOld && !atWalkEnd()) { loadMore(false, 'top'); return; }
+      if (viewerOpen) { if (current >= view.length - VIEWER_PRELOAD) loadMore(false, 'end'); }
       else checkSentinel();
     });
   }
 
+  function takeWalk(page) {
+    var oldPos = walkPos;
+    var r = Cache.mergePage(items, walkPos, page.items);
+    items = r.items;
+    walkPos = r.pos;
+    if (r.anchored) walkFoundOld = true;
+    walkReq = page.next;
+    if (r.removed || r.moved || (r.added && oldPos < items.length - r.added)) {
+      console.info('Likesgram: ' + r.added + ' new, ' + r.removed + ' unliked, ' + r.moved + ' liked again');
+    }
+    if (!page.next) {
+      // The end of your likes: anything listed below this point is gone.
+      items = items.slice(0, walkPos);
+      more = false;
+      tailReq = null;
+      walkFoundOld = true;
+    } else if (walkPos === oldPos) {
+      // A page with nothing new would just repeat: stop walking rather than loop.
+      walkStuck = true;
+      walkFoundOld = true;
+      if (atWalkEnd()) more = false;
+    } else if (atWalkEnd()) {
+      more = true;
+      tailReq = null;
+    }
+  }
+
+  function takeTail(page) {
+    var fresh = page.items.filter(function (it) { return !seen.has(it.id); });
+    if (!fresh.length) { tailReq = null; return; } // a repeat or an old cursor: walk instead
+    items = items.concat(fresh);
+    tailReq = page.next;
+    more = !!page.next;
+  }
+
+  // Shows the merged list: appends when posts were only added at the end, otherwise rebuilds
+  // the grid in place (after the viewer closes, if it's open, so the post you're on stays put).
+  function showItems(before) {
+    seen = new Set(items.map(idOf));
+    var appended = before.length <= items.length && before.every(function (id, k) { return items[k].id === id; });
+    if (appended) addToView(items.slice(before.length));
+    else if (viewerOpen) pendingRebuild = true;
+    else rebuildKeepingPlace();
+    refreshThumbs();
+    updateCount();
+  }
+
   function checkSentinel() {
-    if (!viewerOpen && more && sentinel.getBoundingClientRect().top < innerHeight + PRELOAD_PX) loadMore();
+    if (viewerOpen) return;
+    if (sentinel.getBoundingClientRect().top < innerHeight + PRELOAD_PX) loadMore();
+    checkStale();
+  }
+
+  // Walks on when posts near the screen have expired thumbnail links the walk hasn't refreshed yet.
+  function checkStale() {
+    if (viewerOpen || loading || walkStuck || atWalkEnd() || !tiles.length) return;
+    if (state === 'login' || state === 'error') return;
+    var last = Math.min(tiles.length - 1, firstTileBelow(innerHeight + PRELOAD_PX));
+    var upto = items.indexOf(view[last]);
+    if (upto < walkPos) return;
+    var now = Date.now();
+    for (var k = walkPos; k <= upto; k++) {
+      if (Cache.isStale(items[k], now)) { loadMore(false, 'stale'); return; }
+    }
   }
 
   new IntersectionObserver(function (entries) {
@@ -750,33 +913,39 @@
     });
   });
 
-  // Drops everything loaded and fetches again from the first page (after ↻ or a new date filter).
-  function reload() {
+  // Empties the list. The saved one stays stored until the new list is saved over it.
+  function resetList() {
+    listGen++;
     clearTimeout(loadTimer);
+    clearTimeout(cacheTimer);
+    loading = false;
+    checking = false;
+    $('refresh').disabled = false;
     items = [];
-    seen.clear();
+    seen = new Set();
     unavailable.clear();
-    nextReq = null;
-    more = true;
-    fetchedAt = 0;
-    try { sessionStorage.removeItem(STORE); } catch (e) { /* ignore */ }
+    walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false; tailReq = null;
+    more = true; fetchedAt = 0; checkedAt = 0; pendingRebuild = false;
     rebuild();
     window.scrollTo(0, 0);
     setState('idle');
-    loadMore(true);
   }
 
+  // ↻: fetch everything again from the top. The new list replaces the saved one as it loads.
   $('refresh').addEventListener('click', function () {
     if (loading) return;
-    reload();
+    resetList();
+    try { sessionStorage.removeItem(STORE); } catch (e) { /* ignore */ }
+    loadMore(true, 'end');
   });
 
   var datePicker = Dates.mount($('dates'), function (f) {
     dateFilter = f;
-    if (loading) { pendingReload = true; return; }
-    reload();
+    resetList();
+    saveSoon();
+    // Back to any time: the saved list again. A date range is fetched fresh and isn't saved.
+    if (f) loadMore(true, 'end'); else openCache(null);
   });
-  var pendingReload = false;
 
   $('back').addEventListener('click', closeViewer);
 
@@ -798,7 +967,10 @@
     if (handleKey(e.key)) e.preventDefault();
   });
 
-  // ---------- keeping your place across reloads of this tab ----------
+  // ---------- keeping your place ----------
+  // Across reloads of this tab (sessionStorage): the tab, date filter, scroll position and the
+  // post you were on, plus the list itself while a date range is set. The unfiltered list is
+  // kept per account across visits by cache.js.
 
   var saveTimer = null;
   function saveSoon() {
@@ -806,35 +978,110 @@
     saveTimer = setTimeout(save, 300);
   }
   function save() {
-    if (!items.length) return;
     try {
       sessionStorage.setItem(STORE, JSON.stringify({
-        fetchedAt: fetchedAt, items: items, nextReq: nextReq, more: more, tab: tab, dates: dateFilter,
-        scrollY: window.scrollY, current: view[current] ? view[current].id : null
+        account: account, tab: tab, dates: dateFilter,
+        scrollY: window.scrollY, current: view[current] ? view[current].id : null,
+        filtered: dateFilter && items.length ? { fetchedAt: fetchedAt, items: items, next: walkReq, more: more } : null
       }));
     } catch (e) { /* storage full or blocked: the page still works */ }
   }
-  window.addEventListener('scroll', function () { if (!viewerOpen) saveSoon(); }, { passive: true });
 
-  function restore() {
-    var d = null;
-    try { d = JSON.parse(sessionStorage.getItem(STORE) || 'null'); } catch (e) { d = null; }
-    if (!d || !Array.isArray(d.items) || !d.items.length || !(Date.now() - d.fetchedAt < SESSION_MAX_AGE)) return false;
-    items = d.items;
-    items.forEach(function (it) { seen.add(it.id); });
-    nextReq = d.nextReq || null;
-    more = !!d.more;
-    fetchedAt = d.fetchedAt;
-    if (['all', 'reels', 'posts'].indexOf(d.tab) >= 0) setTab(d.tab);
-    if (Dates.valid(d.dates || null)) { dateFilter = d.dates || null; datePicker.set(dateFilter); }
-    rebuild();
-    current = view.findIndex(function (it) { return it.id === d.current; });
-    setState(more ? 'idle' : 'end');
+  var cacheTimer = null;
+  function saveCacheSoon() {
+    if (dateFilter || !account || !items.length) return;
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(saveCache, 1000);
+  }
+  function saveCache() {
+    cacheTimer = null;
+    if (dateFilter || !account || !items.length) return;
+    Cache.save(account, { items: items, tailReq: atWalkEnd() ? walkReq : tailReq, more: more, checkedAt: checkedAt })
+      .catch(function (e) { console.warn('Likesgram: couldn’t save your like list for next time:', e); });
+  }
+  window.addEventListener('pagehide', function () {
+    if (cacheTimer) { clearTimeout(cacheTimer); saveCache(); }
+  });
+
+  var staleFrame = 0;
+  window.addEventListener('scroll', function () {
+    if (viewerOpen) return;
+    saveSoon();
+    if (!staleFrame) staleFrame = requestAnimationFrame(function () { staleFrame = 0; checkStale(); });
+  }, { passive: true });
+
+  function readSession() {
+    try { return JSON.parse(sessionStorage.getItem(STORE) || 'null'); } catch (e) { return null; }
+  }
+
+  function placeFromSession(ui) {
+    current = view.findIndex(function (it) { return it.id === ui.current; });
     requestAnimationFrame(function () {
-      window.scrollTo(0, d.scrollY || 0);
+      window.scrollTo(0, ui.scrollY || 0);
       checkSentinel();
     });
+  }
+
+  // A date-filtered list from before this tab was reloaded, if its thumbnails are still fresh.
+  function restoreFiltered(ui) {
+    var d = ui && ui.filtered;
+    if (!d || !Array.isArray(d.items) || !d.items.length || !(Date.now() - d.fetchedAt < SESSION_MAX_AGE)) return false;
+    items = d.items;
+    seen = new Set(items.map(idOf));
+    walkPos = items.length;
+    walkReq = d.next || null;
+    walkFoundOld = true;
+    more = !!d.more;
+    fetchedAt = d.fetchedAt;
+    rebuild();
+    setState(more ? 'idle' : 'end');
+    placeFromSession(ui);
     return true;
+  }
+
+  // The logged-in Instagram account (its user id cookie), so each account has its own saved list.
+  async function currentAccount() {
+    try {
+      var c = await chrome.cookies.get({ url: IG + '/', name: 'ds_user_id' });
+      return c && /^\d+$/.test(c.value) ? c.value : null;
+    } catch (e) { return null; }
+  }
+
+  // Shows this account's saved list right away, then checks Instagram for changes.
+  async function openCache(ui) {
+    var gen = listGen;
+    account = await currentAccount();
+    var d = null;
+    if (account) {
+      try { d = await Cache.load(account); } catch (e) { console.warn('Likesgram: couldn’t read the saved like list:', e); }
+    }
+    if (gen !== listGen) return;
+    if (!d || !d.items.length) { loadMore(true, 'end'); return; }
+    items = d.items;
+    seen = new Set(items.map(idOf));
+    tailReq = d.tailReq || null;
+    more = d.more !== false;
+    checkedAt = d.checkedAt || 0;
+    fetchedAt = Date.now();
+    rebuild();
+    setState(more ? 'idle' : 'end');
+    if (ui && ui.account === account) placeFromSession(ui);
+    if (Date.now() - checkedAt < RECHECK_MS) {
+      walkFoundOld = true; // checked moments ago (this tab was just reloaded): don't ask again yet
+      checkSentinel();
+    } else {
+      loadMore(true, 'top');
+    }
+  }
+
+  async function start() {
+    var ui = readSession();
+    if (ui) {
+      if (['all', 'reels', 'posts'].indexOf(ui.tab) >= 0) setTab(ui.tab);
+      if (Dates.valid(ui.dates || null)) { dateFilter = ui.dates || null; datePicker.set(dateFilter); }
+    }
+    if (dateFilter) { if (!restoreFiltered(ui)) loadMore(true, 'end'); }
+    else await openCache(ui);
   }
 
   // ---------- start ----------
@@ -963,9 +1210,7 @@
   history.scrollRestoration = 'manual';
   if (history.state && history.state.likesgram === 'viewer') history.replaceState(null, '');
 
-  allowInThisTab().then(function () {
-    if (!restore()) loadMore(true);
-  }, function (err) {
+  allowInThisTab().then(start).catch(function (err) {
     console.error(err);
     setState('error', 'Could not set up the extension: ' + err.message);
   });
