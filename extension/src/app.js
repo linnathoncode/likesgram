@@ -30,8 +30,9 @@
   // Instagram switches to its phone layout below ~740 px wide and doesn't fit the post to the
   // window height, so the page itself can't be made to adapt.
   var PAGE_W = 820, PAGE_H = 660;
+  var FILL_MIN_W = 760, FILL_MIN_H = 420; // at least this big: load the page at the viewer's size and let frame.js fill it
   var FIT_MIN_WIDTH = 560;                // narrower than this: no scaling, phone layout as is
-  var MAX_SCALE = 1.25;
+  var MAX_SCALE = 2.5;                    // big windows get the post big too
   var SESSION_MAX_AGE = 3 * 3600 * 1000;  // Instagram's thumbnail links expire, so don't reuse old ones
   var RECHECK_MS = 2 * 60 * 1000;        // reopened within this of the last check: don't check again yet
   var STORE = 'likesgram:session:v4';
@@ -319,7 +320,15 @@
     if (!f) return;
     var w = s._box.clientWidth, h = s._box.clientHeight;
     var fit = s._mode !== 'embed' && w >= FIT_MIN_WIDTH && h > 0;
-    if (fit) {
+    var fill = fit && w >= FILL_MIN_W && h >= FILL_MIN_H;
+    if (fill) {
+      // The page is the viewer's size; frame.js lays the post out to fill it, nothing is scaled.
+      f.classList.add('fit');
+      f.style.width = w + 'px';
+      f.style.height = h + 'px';
+      f.style.left = f.style.top = '0px';
+      f.style.transform = '';
+    } else if (fit) {
       // Once frame.js reports where the post card is in the page, scale that box to fit and
       // centre it; the (blacked-out) page around it is clipped by the frame box.
       var c = s._card || { x: 0, y: 0, w: PAGE_W, h: PAGE_H };
@@ -334,11 +343,11 @@
       f.classList.remove('fit');
       f.style.width = f.style.height = f.style.left = f.style.top = f.style.transform = '';
     }
-    if (s._fit !== fit) { s._fit = fit; tellLayout(s); }
+    if (s._fit !== fit || s._fill !== fill) { s._fit = fit; s._fill = fill; tellLayout(s); }
   }
 
   function tellLayout(s) {
-    tell(s, 'layout', { fit: !!s._fit });
+    tell(s, 'layout', { fit: !!s._fit, fill: !!s._fill });
   }
 
   // Re-fit whenever a frame's box changes size (window resized, viewer shown).

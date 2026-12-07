@@ -67,19 +67,38 @@
   // can't scroll either. The card's box on screen goes to the viewer whenever it changes (a
   // photo loading, a carousel slide, Instagram re-rendering), and the viewer centres exactly
   // that box. Dialogs Instagram opens later (who liked, share) still show.
+  //
+  // Fill mode (big viewers): the page is loaded at the viewer's own size, unscaled, and the card
+  // is laid out to fill it: the comment panel gets a share of the width and the full height, and
+  // the media takes the rest, as big as fits at its own shape. Instagram's text stays its normal
+  // size. The card is pinned in the middle of the page.
+  var PANEL_SHARE = 0.36, PANEL_MIN = 340, PANEL_MAX = 500; // comment panel width
+  var CARD_MIN_H = 640;      // short media still gets a panel this tall (if the page is)
+  var MEDIA_MIN = 300;       // narrower than this, fill mode isn't worth it
   var FIT_CSS =
     // :root:root and :root > body outrank Instagram's own overflow-y: scroll !important on <html>.
     ':root:root, :root > body { overflow: hidden !important; background: #000 !important; }' +
     '[data-lg-chain] { background: transparent !important; }' +
     '[data-lg-hide] { visibility: hidden !important; pointer-events: none !important; }' +
-    '[data-lg-hide] [role="dialog"] { visibility: visible !important; pointer-events: auto !important; }';
+    '[data-lg-hide] [role="dialog"] { visibility: visible !important; pointer-events: auto !important; }' +
+    '[data-lg-fill] { position: fixed !important; left: 50% !important; top: 50% !important;' +
+    ' transform: translate(-50%, -50%) !important; margin: 0 !important; z-index: 1 !important;' +
+    ' width: var(--lg-card-w) !important; height: var(--lg-card-h) !important; max-width: none !important; max-height: none !important; }' +
+    '[data-lg-fill] > [data-lg-media] { width: var(--lg-media-w) !important; height: var(--lg-card-h) !important;' +
+    ' flex: none !important; max-width: none !important; max-height: none !important; align-items: center !important; }' +
+    '[data-lg-fill] > [data-lg-panel] { width: var(--lg-panel-w) !important; height: var(--lg-card-h) !important;' +
+    ' flex: none !important; max-width: none !important; max-height: none !important; }';
   var fitStyle = null;
   var post = null;
   var sentCard = '';
   var lockY = 0;
   var cardObserver = null;
+  var fill = false;
 
-  function setFit(fit) {
+  function setFit(fit, wantFill) {
+    var wasFill = fill;
+    fill = !!(fit && wantFill);
+    if (fit && fitStyle && fill !== wasFill) layoutFill();
     if (fit && !fitStyle) {
       fitStyle = document.createElement('style');
       fitStyle.textContent = FIT_CSS;
@@ -93,15 +112,24 @@
   }
 
   // The card: the nearest box around the main media that also holds the post's date and is
-  // clearly wider than the media (so it includes the side panel).
+  // clearly wider than the media (so it includes the side panel). A box that also holds
+  // thumbnails of other posts has gone past the card into the page around it: no card yet.
   function findPost() {
     var m = mainMedia();
     if (!m) return null;
     var mw = m.getBoundingClientRect().width;
     for (var p = m.parentElement; p && p !== document.body; p = p.parentElement) {
-      if (p.querySelector('time') && p.getBoundingClientRect().width >= mw + 200) return p;
+      if (p.querySelector('time') && p.getBoundingClientRect().width >= mw + 200) {
+        return holdsOtherPosts(p) ? null : p;
+      }
     }
     return null;
+  }
+
+  // A card that grew into something taller than the page (Instagram re-rendered around it, or it
+  // was found before the post's own media loaded) isn't the card: look again.
+  function wrongCard(p) {
+    return p.getBoundingClientRect().height > window.innerHeight * 1.5 || holdsOtherPosts(p);
   }
 
   // Hides every sibling on the way up from the card to <body>. Cheap, so it runs whenever the
@@ -160,13 +188,59 @@
   function measureSoon() {
     if (!measureFrame) measureFrame = requestAnimationFrame(function () { measureFrame = 0; measure(); });
   }
-  window.addEventListener('resize', measureSoon);
+  window.addEventListener('resize', function () {
+    if (fill) layoutFill();
+    measureSoon();
+  });
   // Instagram (or a focus change) may scroll the page; keep it where the card is in view.
   window.addEventListener('scroll', function () {
     if (fitStyle && post && window.scrollY !== lockY) window.scrollTo(0, lockY);
   }, { passive: true });
 
+  // Fill mode: sizes the card's two columns (media, panel) to fill the page. The media's shape is
+  // read once, from Instagram's own layout, before anything is resized.
+  function layoutFill() {
+    var p = post;
+    if (!p || !p.isConnected) return;
+    if (!fill) { clearFill(); return; }
+    var kids = p.children;
+    var media = mainMedia();
+    if (kids.length !== 2 || !media) { clearFill(); return; }
+    var mediaCol = kids[0].contains(media) ? kids[0] : kids[1].contains(media) ? kids[1] : null;
+    var side = mediaCol === kids[0] ? kids[1] : kids[0];
+    if (!mediaCol || !side.querySelector('time')) { clearFill(); return; }
+    if (!p._lgAspect) {
+      if (p.hasAttribute('data-lg-fill')) return;
+      var r = media.getBoundingClientRect();
+      if (r.width < 100 || r.height < 100) return;
+      p._lgAspect = r.width / r.height;
+    }
+    var W = window.innerWidth, H = window.innerHeight;
+    var panelW = Math.round(Math.max(PANEL_MIN, Math.min(PANEL_MAX, W * PANEL_SHARE)));
+    var mediaW = Math.floor(Math.min(W - panelW, H * p._lgAspect));
+    if (mediaW < MEDIA_MIN) { clearFill(); return; }
+    var cardH = Math.round(Math.max(mediaW / p._lgAspect, Math.min(H, CARD_MIN_H)));
+    p.style.setProperty('--lg-card-w', (mediaW + panelW) + 'px');
+    p.style.setProperty('--lg-card-h', cardH + 'px');
+    p.style.setProperty('--lg-media-w', mediaW + 'px');
+    p.style.setProperty('--lg-panel-w', panelW + 'px');
+    mediaCol.setAttribute('data-lg-media', '');
+    side.setAttribute('data-lg-panel', '');
+    p.setAttribute('data-lg-fill', '');
+  }
+
+  function clearFill() {
+    var p = post;
+    if (!p) return;
+    p.removeAttribute('data-lg-fill');
+    for (var i = 0; i < p.children.length; i++) {
+      p.children[i].removeAttribute('data-lg-media');
+      p.children[i].removeAttribute('data-lg-panel');
+    }
+  }
+
   function unisolate() {
+    clearFill();
     document.querySelectorAll('[data-lg-hide]').forEach(function (e) { e.removeAttribute('data-lg-hide'); });
     document.querySelectorAll('[data-lg-chain]').forEach(function (e) { e.removeAttribute('data-lg-chain'); });
     if (post) post.removeAttribute('data-lg-post');
@@ -181,8 +255,9 @@
   // keeps what's around it hidden and its box up to date.
   function isolate() {
     if (!fitStyle) return;
-    if (post && post.isConnected) {
+    if (post && post.isConnected && !wrongCard(post)) {
       hideAround();
+      if (fill && !post.hasAttribute('data-lg-fill')) layoutFill(); // e.g. the media hadn't loaded yet
       measureSoon();
       return;
     }
@@ -195,6 +270,7 @@
     hidePinned();
     setTimeout(hidePinned, 1500); // Instagram adds some floating buttons a little later
     setTimeout(hidePinned, 4000);
+    layoutFill();
     cardObserver = new ResizeObserver(measureSoon);
     cardObserver.observe(p);
     measureSoon();
@@ -235,10 +311,31 @@
   // "Sorry, this page isn't available." in a few languages, plus Instagram's generic wording.
   var UNAVAILABLE_TEXT = /this page isn.t available|this content isn.t available|post isn.t available|bu sayfaya ulaşılamıyor|bu içerik kullanılamıyor|esta página no está disponible|diese seite ist leider nicht verfügbar|cette page n.est pas disponible/i;
 
+  // This page's post code, and whether an element is a link to some other post (the "More posts
+  // from ..." thumbnails under the post are; the post's own media isn't).
+  var OWN_CODE = (location.pathname.match(/^\/(?:p|reels?)\/([^/?#]+)/) || [])[1] || null;
+  function otherPostCode(a) {
+    var m = (a.getAttribute('href') || '').match(/\/(?:p|reels?)\/([^/?#]+)/);
+    return m && m[1] !== OWN_CODE ? m[1] : null;
+  }
+  function linksToOtherPost(el) {
+    var a = el.closest('a[href]');
+    return !!a && !!otherPostCode(a);
+  }
+  function holdsOtherPosts(el) {
+    var links = el.querySelectorAll('a[href*="/p/"], a[href*="/reel"]');
+    for (var i = 0; i < links.length; i++) {
+      if (otherPostCode(links[i]) && links[i].querySelector('img, video')) return true;
+    }
+    return false;
+  }
+
+  // The post's media: the largest image or video that isn't a thumbnail of another post.
   function mainMedia() {
     var best = null, bestArea = 0;
     var els = document.querySelectorAll('video, img');
     for (var i = 0; i < els.length; i++) {
+      if (linksToOtherPost(els[i])) continue;
       var r = els[i].getBoundingClientRect();
       var area = r.width * r.height;
       if (area > bestArea) { best = els[i]; bestArea = area; }
@@ -308,7 +405,7 @@
     if (d.likesgram === 'activate') { active = true; applyPlayback(); }
     else if (d.likesgram === 'deactivate') { active = false; applyPlayback(); }
     else if (d.likesgram === 'describe') describe();
-    else if (d.likesgram === 'layout') setFit(!!d.fit);
+    else if (d.likesgram === 'layout') setFit(!!d.fit, !!d.fill);
     else if (d.likesgram === 'sound' && typeof d.volume === 'number') {
       sound = { volume: Math.max(0, Math.min(1, d.volume)), muted: !!d.muted };
       document.querySelectorAll('video').forEach(function (v) {
