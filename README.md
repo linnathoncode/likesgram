@@ -10,10 +10,10 @@ Download or clone this repo, open `chrome://extensions`, turn on **Developer mod
 
 1. Log in at instagram.com.
 2. Click the likesgram icon in the toolbar. Your likes open in a new tab, newest first.
-3. **All / Reels / Posts** filters the grid. The date button shows likes from a date range. ↻ reloads everything.
+3. **All / Reels / Posts** filters the grid. The date button shows likes from a date range. ↻ checks Instagram for new likes.
 4. Click a post to open it. Scroll to move between posts; `Esc` or Back returns to the grid where you left off. The grid button at the top right shows small thumbnails beside the post; click one to jump there, or **Load more** at the bottom to fetch more likes.
 
-Your list is saved between visits. When you open likesgram again, it only checks Instagram for what changed.
+Your list is saved between visits. When you open likesgram again, it shows the saved grid right away and checks Instagram for what changed ("Checking for new likes…" in the header, then "N new likes" if there are any; click it to go to the top).
 
 | Key | Action |
 | --- | --- |

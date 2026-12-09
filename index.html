@@ -28,6 +28,7 @@
           <span class="brand-name">likesgram</span>
         </a>
         <span class="spacer"></span>
+        <div id="checking" class="checking" role="status" hidden><span id="checking-spin" class="spinner" aria-hidden="true"></span><span id="checking-text">Checking for new likes…</span></div>
         <div id="dates" class="dates">
           <button class="date-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="date-panel" title="Show likes from certain dates">
             <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="13.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2.5 8.5h15M6.5 2.5v3M13.5 2.5v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -37,7 +38,7 @@
           <div id="date-panel" class="date-panel" role="group" aria-label="Liked between" hidden></div>
         </div>
         <span id="count" class="count"></span>
-        <button id="refresh" class="icon-btn" type="button" title="Reload everything from Instagram" aria-label="Reload everything from Instagram"></button>
+        <button id="refresh" class="icon-btn" type="button" title="Check Instagram for new likes" aria-label="Check Instagram for new likes"></button>
       </div>
     </div>
     <nav class="tabs" role="tablist" aria-label="Show">

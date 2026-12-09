@@ -34,7 +34,7 @@
   var FIT_MIN_WIDTH = 560;                // narrower than this: no scaling, phone layout as is
   var MAX_SCALE = 2.5;                    // big windows get the post big too
   var SESSION_MAX_AGE = 3 * 3600 * 1000;  // Instagram's thumbnail links expire, so don't reuse old ones
-  var RECHECK_MS = 2 * 60 * 1000;        // reopened within this of the last check: don't check again yet
+  var CHECKING_MIN_MS = 1000;             // the "Checking for new likes" line stays up at least this long
   var STORE = 'likesgram:session:v4';
 
   var html = document.documentElement;
@@ -53,6 +53,10 @@
   var account = null;         // Instagram user id: the saved list is per account
   var listGen = 0;            // bumped when the list is emptied, so answers for the old list are dropped
   var checking = false, pendingRebuild = false;
+  var checkingWhat = '';      // why a quiet walk is running: 'top' (new likes) or 'stale' (thumbnails)
+  var newOnTop = 0;           // new likes the current check from the top has found so far
+  var NOTICE_MS = 5000;       // how long "N new likes" stays in the header after a check
+  var noticeUntil = 0;
   var loading = false, lastLoad = 0, loadTimer = null;
   var state = 'idle', stateMsg = ''; // idle | loading | login | error | end
 
@@ -303,9 +307,45 @@
 
   function updateCount() {
     $('count').textContent = items.length
-      ? items.length.toLocaleString() + (more ? '+' : '') + ' liked' + (checking ? ' · checking' : '')
+      ? items.length.toLocaleString() + (more ? '+' : '') + ' liked'
       : '';
     renderSideMore();
+    renderChecking();
+  }
+
+  // The line above the grid while Likesgram quietly checks Instagram over a list already shown.
+  // In the header, so it shows wherever you're scrolled to. A quick check would only flash it, so
+  // once shown it stays up for at least CHECKING_MIN_MS. A check that found new likes leaves
+  // "N new likes" for NOTICE_MS; clicking it goes to the top, where they are.
+  var checkingShownAt = 0, checkingTimer = null;
+  function renderChecking() {
+    var box = $('checking');
+    clearTimeout(checkingTimer);
+    var showFor = 0;
+    if (checking && items.length > 0) {
+      setChecking(true, checkingWhat === 'stale' ? 'Refreshing thumbnails…' : 'Checking for new likes…');
+      return;
+    }
+    var left = checkingShownAt + CHECKING_MIN_MS - Date.now();
+    if (!box.hidden && !box.classList.contains('notice') && left > 0) showFor = left;
+    else if (noticeUntil > Date.now()) {
+      setChecking(false, newOnTop.toLocaleString() + (newOnTop === 1 ? ' new like' : ' new likes'));
+      box.classList.add('notice');
+      showFor = noticeUntil - Date.now();
+    } else {
+      box.hidden = true;
+      box.classList.remove('notice');
+      return;
+    }
+    checkingTimer = setTimeout(renderChecking, showFor);
+  }
+  function setChecking(busy, text) {
+    var box = $('checking');
+    if (box.hidden || box.classList.contains('notice')) checkingShownAt = Date.now();
+    box.classList.remove('notice');
+    $('checking-spin').hidden = !busy;
+    $('checking-text').textContent = text;
+    box.hidden = false;
   }
 
   // "Load more" under the thumbnails: fetches the next page of likes; gone once everything's loaded.
@@ -846,6 +886,8 @@
     var quiet = !(job === 'tail' || atWalkEnd());
     loading = true;
     checking = quiet;
+    checkingWhat = reason;
+    if (reason === 'top' && !req) { newOnTop = 0; noticeUntil = 0; }
     $('refresh').disabled = true;
     if (quiet) updateCount(); else setState('loading');
     API.likedPage(req, req ? null : Dates.toRange(dateFilter)).then(function (page) {
@@ -878,6 +920,7 @@
       $('refresh').disabled = false;
       if (state === 'login' || state === 'error') return;
       if (!walkFoundOld && !atWalkEnd()) { loadMore(false, 'top'); return; }
+      if (reason === 'top' && newOnTop > 0) { noticeUntil = Date.now() + NOTICE_MS; renderChecking(); }
       if (viewerOpen) { if (current >= view.length - VIEWER_PRELOAD) loadMore(false, 'end'); }
       else checkSentinel();
     });
@@ -889,6 +932,7 @@
     items = r.items;
     walkPos = r.pos;
     if (r.anchored) walkFoundOld = true;
+    if (checkingWhat === 'top' && oldPos < items.length - r.added) newOnTop += r.added + r.moved;
     walkReq = page.next;
     if (r.removed || r.moved || (r.added && oldPos < items.length - r.added)) {
       console.info('Likesgram: ' + r.added + ' new, ' + r.removed + ' unliked, ' + r.moved + ' liked again');
@@ -1055,12 +1099,20 @@
     setState('idle');
   }
 
-  // ↻: fetch everything again from the top. The new list replaces the saved one as it loads.
+  // ↻: check Instagram again from the top, over the grid that's already shown (new likes go on
+  // top, unliked ones drop out). With nothing loaded yet, it just loads.
   $('refresh').addEventListener('click', function () {
     if (loading) return;
-    resetList();
-    try { sessionStorage.removeItem(STORE); } catch (e) { /* ignore */ }
-    loadMore(true, 'end');
+    walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false;
+    if (!items.length) more = true;
+    loadMore(true, items.length ? 'top' : 'end');
+  });
+
+  $('checking').addEventListener('click', function () {
+    if (!$('checking').classList.contains('notice')) return;
+    noticeUntil = 0;
+    renderChecking();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
   var datePicker = Dates.mount($('dates'), function (f) {
@@ -1197,12 +1249,7 @@
     rebuild();
     setState(more ? 'idle' : 'end');
     if (ui && ui.account === account) placeFromSession(ui);
-    if (Date.now() - checkedAt < RECHECK_MS) {
-      walkFoundOld = true; // checked moments ago (this tab was just reloaded): don't ask again yet
-      checkSentinel();
-    } else {
-      loadMore(true, 'top');
-    }
+    loadMore(true, 'top');
   }
 
   async function start() {
