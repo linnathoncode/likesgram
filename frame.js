@@ -366,6 +366,12 @@
     return best;
   }
 
+  // Each video is started automatically only once per time its post becomes the current one.
+  // After that a pause sticks, whether it's yours (the video, the viewer's play button) or
+  // Instagram's (it pauses the video while a dialog such as "Liked by" is open). Restarting it
+  // on every page change would fight Instagram and leave the video stuttering.
+  var autostarted = new WeakSet();
+
   function applyPlayback() {
     var vids = document.querySelectorAll('video');
     var main = active ? largestVideo() : null;
@@ -373,6 +379,8 @@
       var v = vids[i];
       if (v === main) {
         applySound(v);
+        if (autostarted.has(v)) continue;
+        autostarted.add(v);
         if (v.paused) {
           v.play().catch(function () {
             // Unmuted autoplay can be refused before you've interacted with the page; play muted.
@@ -386,6 +394,30 @@
       }
     }
   }
+
+  function togglePlay() {
+    var v = active ? largestVideo() : null;
+    if (!v) return;
+    autostarted.add(v);
+    if (v.paused) v.play().catch(function () {});
+    else v.pause();
+  }
+
+  // Tells the viewer whether the current post has a video and whether it's paused.
+  var sentPlay = '';
+  function reportPlay() {
+    if (!active) return;
+    var v = largestVideo();
+    var state = !v ? 'none' : v.paused ? 'paused' : 'playing';
+    if (state === sentPlay) return;
+    sentPlay = state;
+    send('play', { state: state });
+  }
+  ['play', 'pause', 'ended'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if (e.target && e.target.tagName === 'VIDEO') setTimeout(reportPlay, 0);
+    }, true);
+  });
 
   // Instagram starts videos by itself; stop that in posts that aren't on screen.
   document.addEventListener('play', function (e) {
@@ -402,8 +434,14 @@
     if (e.origin !== viewerOrigin || e.source !== window.parent) return;
     var d = e.data;
     if (!d || typeof d.likesgram !== 'string') return;
-    if (d.likesgram === 'activate') { active = true; applyPlayback(); }
-    else if (d.likesgram === 'deactivate') { active = false; applyPlayback(); }
+    if (d.likesgram === 'activate') {
+      if (!active) autostarted = new WeakSet(); // newly current: start its video again
+      active = true;
+      sentPlay = '';
+      applyPlayback();
+      setTimeout(reportPlay, 0);
+    } else if (d.likesgram === 'deactivate') { active = false; applyPlayback(); }
+    else if (d.likesgram === 'toggle') togglePlay();
     else if (d.likesgram === 'describe') describe();
     else if (d.likesgram === 'layout') setFit(!!d.fit, !!d.fill);
     else if (d.likesgram === 'sound' && typeof d.volume === 'number') {
@@ -426,6 +464,7 @@
       pending = false;
       checkStatus();
       applyPlayback();
+      reportPlay();
       isolate(); // Instagram may re-render the card; pin the new one
     }, 250);
   }).observe(document.documentElement, { childList: true, subtree: true });

@@ -67,12 +67,15 @@
       <button id="back" class="vbtn" type="button" title="Back to grid (Esc)" aria-label="Back to grid"></button>
       <span id="vcount" class="vcount"></span>
       <div class="volume">
+        <button id="play" class="vbtn" type="button" hidden></button>
         <button id="mute" class="vbtn" type="button"></button>
         <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume">
         <span id="volume-value" class="volume-value" aria-hidden="true"></span>
       </div>
+      <button id="side-btn" class="vbtn" type="button" aria-pressed="false" aria-controls="side"></button>
     </div>
     <div id="reel" class="reel" tabindex="-1"></div>
+    <aside id="side" class="side" aria-label="All liked posts" hidden><div id="side-grid" class="side-grid"></div><button id="side-more" class="side-more" type="button" hidden>Load more</button></aside>
     <div id="viewer-status" class="viewer-status" role="status" hidden></div>
   </div>
 

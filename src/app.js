@@ -77,9 +77,12 @@
 
   var ICONS = {
     reel: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 8.3v7.4l6.2-3.7z" fill="currentColor"/></svg>',
+    grid: '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
     stack: '<svg viewBox="0 0 24 24"><rect x="7.5" y="3" width="13.5" height="13.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 21H6a3 3 0 0 1-3-3V7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     external: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
+    pause: '<svg viewBox="0 0 24 24"><rect x="6.5" y="5.5" width="4" height="13" rx="1" fill="currentColor"/><rect x="13.5" y="5.5" width="4" height="13" rx="1" fill="currentColor"/></svg>',
     soundOn: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     soundOff: '<svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     refresh: '<svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
@@ -128,6 +131,8 @@
     current = -1;
     grid.textContent = '';
     reel.textContent = '';
+    sideGrid.textContent = '';
+    sideTiles = [];
     addToView(items);
   }
 
@@ -148,7 +153,78 @@
     });
     grid.appendChild(gf);
     reel.appendChild(rf);
+    addSideTiles();
     updateCount();
+  }
+
+  // ---------- thumbnails beside the viewer ----------
+  // The grid button (or g) opens small thumbnails of every loaded post next to the viewer. The
+  // current post is outlined and kept in view; clicking a thumbnail jumps there. Its tiles are
+  // only made while it's open.
+
+  var SIDE_KEY = 'likesgram:side:v1';
+  var sideOpen = false, sideTiles = [], sideOn = null;
+  var sideGrid = $('side-grid');
+
+  function makeSideTile(it, i) {
+    var a = el('a', 'stile');
+    a.href = it.url;
+    a.dataset.i = String(i);
+    a._item = it;
+    a.setAttribute('aria-label', (it.kind === 'reel' ? 'Reel' : 'Post') + (it.user.name ? ' by @' + it.user.name : ''));
+    var img = new Image();
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.alt = '';
+    img.addEventListener('error', function () { a.classList.add('broken'); });
+    a.appendChild(img);
+    if (it.thumb && !Cache.isStale(it)) setThumb(a, it);
+    else if (it.thumb) a.classList.add('stale');
+    else a.classList.add('broken');
+    if (it.kind === 'reel' || it.kind === 'video') a.appendChild(icon('reel', 'sbadge'));
+    a.addEventListener('click', function (e) {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      jump(Number(a.dataset.i), false);
+    });
+    return a;
+  }
+
+  // Adds tiles for posts in the view that don't have one yet.
+  function addSideTiles() {
+    if (!sideOpen) return;
+    var f = document.createDocumentFragment();
+    for (var i = sideTiles.length; i < view.length; i++) {
+      var t = makeSideTile(view[i], i);
+      sideTiles.push(t);
+      f.appendChild(t);
+    }
+    sideGrid.appendChild(f);
+    markSide(false);
+  }
+
+  function markSide(scroll) {
+    if (!sideOpen) return;
+    var t = sideTiles[current] || null;
+    if (sideOn && sideOn !== t) sideOn.classList.remove('on');
+    sideOn = t;
+    if (!t) return;
+    t.classList.add('on');
+    if (scroll) t.scrollIntoView({ block: 'nearest' });
+  }
+
+  function setSide(open) {
+    sideOpen = open;
+    viewer.classList.toggle('with-side', open);
+    $('side').hidden = !open;
+    var b = $('side-btn');
+    b.setAttribute('aria-pressed', String(open));
+    b.title = (open ? 'Hide thumbnails' : 'Show thumbnails') + ' (g)';
+    b.setAttribute('aria-label', open ? 'Hide thumbnails' : 'Show thumbnails');
+    try { localStorage.setItem(SIDE_KEY, open ? '1' : '0'); } catch (e) { /* not remembered */ }
+    if (!open) return;
+    addSideTiles();
+    markSide(true);
   }
 
   function makeTile(it, i) {
@@ -190,7 +266,7 @@
   // After a walk page: show the fresh thumbnail links on tiles already in the grid.
   function refreshThumbs() {
     var now = Date.now();
-    tiles.forEach(function (a) {
+    tiles.concat(sideTiles).forEach(function (a) {
       var it = a._item;
       if (it.thumb && a._thumb !== it.thumb && !Cache.isStale(it, now)) setThumb(a, it);
     });
@@ -229,6 +305,16 @@
     $('count').textContent = items.length
       ? items.length.toLocaleString() + (more ? '+' : '') + ' liked' + (checking ? ' · checking' : '')
       : '';
+    renderSideMore();
+  }
+
+  // "Load more" under the thumbnails: fetches the next page of likes; gone once everything's loaded.
+  function renderSideMore() {
+    var b = $('side-more');
+    var growing = loading && !checking;
+    b.hidden = !growing && !jobFor('end');
+    b.disabled = loading;
+    b.textContent = growing ? 'Loading…' : 'Load more';
   }
 
   // ---------- viewer slides: the real post page in a frame ----------
@@ -278,6 +364,7 @@
     s._mode = mode;
     s._diag = null;
     s._card = null;
+    s._play = null;
     var f = document.createElement('iframe');
     f.className = 'embed';
     // Reels open on their /p/ page: /reel/ shows the Reels feed with more reels after this one.
@@ -366,6 +453,7 @@
     if (!s || !s._frame) return;
     clearTimeout(s._waitTimer);
     s._frame = null;
+    s._play = null;
     delete s.dataset.state;
     s._box.textContent = '';
     s._box.appendChild(placeholder());
@@ -470,6 +558,24 @@
     for (var k = 0; k < slides.length; k++) if (slides[k]._frame) tellSound(slides[k]);
   }
 
+  // Play/pause for the current post's video. frame.js reports its state ('none' for photos).
+  function togglePlay() {
+    var s = slides[current];
+    if (s && s._frame && s._play && s._play !== 'none') tell(s, 'toggle');
+  }
+
+  function renderPlay() {
+    var s = slides[current];
+    var state = s && s._frame ? s._play : null;
+    var b = $('play');
+    b.hidden = !state || state === 'none';
+    var paused = state === 'paused';
+    b.textContent = '';
+    b.appendChild(icon(paused ? 'play' : 'pause'));
+    b.title = paused ? 'Play (p)' : 'Pause (p)';
+    b.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+  }
+
   function renderSound() {
     var quiet = sound.muted || sound.volume === 0;
     var b = $('mute');
@@ -527,6 +633,11 @@
         }
         break;
       case 'diag': s._diag = data.diag; console.info('Likesgram: what the post frame for ' + view[i].url + ' shows:', data.diag); break;
+      case 'play':
+        if (['none', 'paused', 'playing'].indexOf(data.state) < 0) break;
+        s._play = data.state;
+        if (i === current) renderPlay();
+        break;
       case 'key':
         if (i === current) handleKey(data.key);
         break;
@@ -606,6 +717,8 @@
     for (var k = i - KEEP_AHEAD - 1; k <= i + KEEP_AHEAD + 1; k++) fill(k);
     syncPlayback();
     updateViewerBar();
+    renderPlay();
+    markSide(true);
     clearTimeout(settleTimer);
     settleTimer = setTimeout(updateWindow, SETTLE_MS);
     if (i >= view.length - VIEWER_PRELOAD) loadMore(false, 'end');
@@ -685,6 +798,8 @@
       case 'ArrowUp': case 'k': case 'PageUp': go(-1); return true;
       case 'Home': jump(0, false); return true;
       case 'End': jump(view.length - 1, false); return true;
+      case 'p': togglePlay(); return true;
+      case 'g': setSide(!sideOpen); return true;
       case 'm': setSound(sound.muted && sound.volume === 0 ? DEFAULT_VOLUME : sound.volume, !sound.muted); return true;
       case 'o': if (view[current]) window.open(view[current].url, '_blank', 'noopener'); return true;
       default: return false;
@@ -957,6 +1072,13 @@
   });
 
   $('back').addEventListener('click', closeViewer);
+  $('play').addEventListener('click', togglePlay);
+  $('side-btn').appendChild(icon('grid'));
+  $('side-btn').addEventListener('click', function () { setSide(!sideOpen); });
+  $('side-more').addEventListener('click', function () { loadMore(true, 'end'); });
+  var sideSaved = null;
+  try { sideSaved = localStorage.getItem(SIDE_KEY); } catch (e) { /* default: closed */ }
+  setSide(sideSaved === '1');
 
   $('mute').addEventListener('click', function () {
     if (sound.muted || sound.volume === 0) setSound(sound.volume || DEFAULT_VOLUME, false);

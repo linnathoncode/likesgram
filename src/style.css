@@ -354,6 +354,37 @@ a:hover { text-decoration: underline; }
 .volume-value { font-family: var(--mono); font-size: 11px; color: #fff; min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) { .volume input { width: 64px; } .volume-value { display: none; } }
 
+/* Thumbnails beside the viewer (grid button). */
+.viewer { --side-w: clamp(180px, 22vw, 300px); }
+.viewer.with-side .reel { right: var(--side-w); }
+.side {
+  position: absolute; top: 56px; right: 0; bottom: 0; width: var(--side-w); box-sizing: border-box;
+  padding: 0 12px 12px 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.side-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+.stile { position: relative; display: block; aspect-ratio: 1 / 1; overflow: hidden; border-radius: 3px; background: #1c1e22; }
+.stile img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0.7; transition: opacity 120ms var(--ease); }
+.stile:hover img, .stile.on img { opacity: 1; }
+.stile.stale img, .stile.broken img { visibility: hidden; }
+.stile::after { content: ""; position: absolute; inset: 0; border-radius: 3px; box-shadow: inset 0 0 0 2px transparent; }
+.stile.on::after { box-shadow: inset 0 0 0 2px #fff; }
+.stile:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.sbadge { position: absolute; top: 4px; right: 4px; font-size: 12px; color: #fff; filter: drop-shadow(0 0 2px rgb(0 0 0 / 60%)); }
+.side-more {
+  display: block; width: 100%; height: 34px; margin-top: 8px; border: 0; border-radius: 9px;
+  background: rgb(255 255 255 / 12%); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer;
+  transition: background-color 120ms var(--ease), transform 120ms var(--ease);
+}
+.side-more:hover { background: rgb(255 255 255 / 20%); }
+.side-more:active { transform: scale(0.97); }
+.side-more:disabled { cursor: default; color: rgb(255 255 255 / 60%); background: rgb(255 255 255 / 8%); transform: none; }
+.side-more:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.vbtn[aria-pressed="true"] { background: rgb(255 255 255 / 25%); }
+@media (max-width: 700px) {
+  .viewer { --side-w: 120px; }
+  .side { padding-right: 6px; }
+  .side-grid { grid-template-columns: repeat(2, 1fr); }
+}
 .reel {
   position: absolute; inset: 0; overflow-y: auto; outline: none; overscroll-behavior: contain;
   scroll-snap-type: y mandatory; scrollbar-width: none;
