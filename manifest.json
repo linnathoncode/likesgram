@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "likesgram",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "description": "Browse the Instagram posts and reels you've liked as a grid, using your own Instagram login.",
   "icons": {
     "16": "icons/icon-16.png",

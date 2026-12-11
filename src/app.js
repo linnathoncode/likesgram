@@ -980,8 +980,14 @@
     updateCount();
   }
 
+  // The end of the grid is on screen from the start, while it's still empty. Loading from it
+  // before start() has opened the saved list used to start a plain "load more" walk first, and
+  // the quiet check for new likes that openCache asks for was then dropped (a load was already
+  // running): no "Checking for new likes…" and no "N new likes".
+  var started = false;
+
   function checkSentinel() {
-    if (viewerOpen) return;
+    if (viewerOpen || !started) return;
     if (sentinel.getBoundingClientRect().top < innerHeight + PRELOAD_PX) loadMore();
     checkStale();
   }
@@ -1272,8 +1278,12 @@
       if (['all', 'reels', 'posts'].indexOf(ui.tab) >= 0) setTab(ui.tab);
       if (Dates.valid(ui.dates || null)) { dateFilter = ui.dates || null; datePicker.set(dateFilter); }
     }
-    if (dateFilter) { if (!restoreFiltered(ui)) loadMore(true, 'end'); }
-    else await openCache(ui);
+    try {
+      if (dateFilter) { if (!restoreFiltered(ui)) loadMore(true, 'end'); }
+      else await openCache(ui);
+    } finally {
+      started = true;
+    }
   }
 
   // ---------- start ----------
