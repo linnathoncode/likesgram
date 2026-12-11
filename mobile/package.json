@@ -1,0 +1,18 @@
+{
+  "name": "likesgram-mobile",
+  "private": true,
+  "version": "0.20.0",
+  "description": "Android build of likesgram (personal sideload only)",
+  "scripts": {
+    "web": "node scripts/build-web.mjs",
+    "sync": "node scripts/build-web.mjs && cap sync android",
+    "apk": "node scripts/build-web.mjs && cap sync android && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "6.2.4",
+    "@capacitor/core": "6.2.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "6.2.4"
+  }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The likesgram heart (icons/logo.svg), centred in the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+    <group android:translateX="8" android:translateY="7.8">
+        <path android:pathData="M12 21.3s-8.7-5.2-10.4-10.6C.3 6.7 2.9 3 6.9 3c2.2 0 3.9 1.2 5.1 3 1.2-1.8 2.9-3 5.1-3 4 0 6.6 3.7 5.3 7.7C20.7 16.1 12 21.3 12 21.3z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear"
+                    android:startX="0.3" android:startY="21.3"
+                    android:endX="23.7" android:endY="3">
+                    <item android:offset="0" android:color="#FFFEDA75"/>
+                    <item android:offset="0.25" android:color="#FFFA7E1E"/>
+                    <item android:offset="0.5" android:color="#FFD62976"/>
+                    <item android:offset="0.75" android:color="#FF962FBF"/>
+                    <item android:offset="1" android:color="#FF4F5BD5"/>
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

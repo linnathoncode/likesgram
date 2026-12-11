@@ -1,0 +1,12 @@
+{
+  "appId": "app.likesgram",
+  "appName": "likesgram",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https",
+    "hostname": "likesgram.instagram.com"
+  },
+  "android": {
+    "backgroundColor": "#000000"
+  }
+}

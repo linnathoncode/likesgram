@@ -2,6 +2,8 @@
 
 A Chrome extension for browsing the Instagram posts and reels you've liked. They show as a grid; click one to open it full screen and scroll through the rest. It uses the Instagram login already in your browser, and nothing leaves your browser.
 
+There's also an Android app in [`mobile/`](mobile/README.md), for sideloading onto your own phone. It reuses the extension's code and adds a Reels-style viewer. See [Android app](#android-app) below.
+
 ## Install
 
 Download or clone this repo, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the repo folder. After pulling changes, hit reload on the extension card.
@@ -30,6 +32,16 @@ Your list is saved between visits. When you open likesgram again, it shows the s
 - **Posts** open as the real Instagram page in a frame. `frame.js` hides everything but the post and lays it out to fill the viewer.
 - **Saved list:** `src/cache.js` keeps your likes per account and merges in changes.
 - To show Instagram inside its tab with your login, likesgram changes a few request headers for that tab only. Your normal Instagram tabs aren't affected.
+
+## Android app
+
+`mobile/` packages the extension as an Android app with Capacitor. It is a personal sideload only, never a store release. The grid, the like list and its saved copy are the extension's own files (`index.html`, `src/`); only the Chrome-specific parts are replaced.
+
+- **Login:** Instagram's own login page in the app. The app never sees your password.
+- **Likes:** the same requests as `bridge.js`, made natively with the app's Instagram cookies.
+- **Viewer:** a Reels-style slide per post instead of Instagram's full page, so posts load in well under a second. The video is full screen, with like, comment, share and save down the right. Bubbles show friends who liked the post, comments open in a sheet, and swiping moves 1:1.
+
+Build and install steps are in [mobile/README.md](mobile/README.md).
 
 ## Limits
 
