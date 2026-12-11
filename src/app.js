@@ -911,6 +911,12 @@
       }
       console.error(err);
       setState(err && err.login ? 'login' : 'error', (err && err.message) || String(err));
+    }).catch(function (err) {
+      // A throw while showing the page used to skip the block below, leaving `loading` set and
+      // the refresh button disabled until the tab was reloaded.
+      if (gen !== listGen) return;
+      console.error('Likesgram: could not show that page of likes.', err);
+      setState('error', (err && err.message) || String(err));
     }).then(function () {
       if (gen !== listGen) return;
       loading = false;
@@ -980,12 +986,20 @@
     checkStale();
   }
 
+  // items.indexOf on every scroll frame was O(list); the position is cached per list and post.
+  var itemPos = { list: null, map: null };
+  function indexOfItem(it) {
+    if (itemPos.list !== items) itemPos = { list: items, map: new Map(items.map(function (x, k) { return [x, k]; })) };
+    var k = itemPos.map.get(it);
+    return k === undefined ? -1 : k;
+  }
+
   // Walks on when posts near the screen have expired thumbnail links the walk hasn't refreshed yet.
   function checkStale() {
     if (viewerOpen || loading || walkStuck || atWalkEnd() || !tiles.length) return;
     if (state === 'login' || state === 'error') return;
     var last = Math.min(tiles.length - 1, firstTileBelow(innerHeight + PRELOAD_PX));
-    var upto = items.indexOf(view[last]);
+    var upto = indexOfItem(view[last]);
     if (upto < walkPos) return;
     var now = Date.now();
     for (var k = walkPos; k <= upto; k++) {

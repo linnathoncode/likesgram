@@ -1,0 +1,13 @@
+N=1000   first walk (empty cache)       old      1.24 ms   new     0.17 ms
+N=1000   re-walk, nothing changed       old      0.11 ms   new     0.17 ms
+N=1000   re-walk, 50 new + 50 unliked   old      2.04 ms   new     0.42 ms
+N=1000   isStale over whole list        old      0.11 ms   new     0.01 ms
+N=5000   first walk (empty cache)       old     44.51 ms   new     3.21 ms
+N=5000   re-walk, nothing changed       old      1.98 ms   new     2.55 ms
+N=5000   re-walk, 50 new + 50 unliked   old     47.48 ms   new     5.69 ms
+N=5000   isStale over whole list        old      0.55 ms   new     0.09 ms
+N=20000  first walk (empty cache)       old    688.24 ms   new    50.88 ms
+N=20000  re-walk, nothing changed       old     43.97 ms   new    44.52 ms
+N=20000  re-walk, 50 new + 50 unliked   old    675.79 ms   new    87.69 ms
+N=20000  isStale over whole list        old      2.17 ms   new     0.52 ms
+floor N=20000: 1667 list copies = 16.56 ms per walk
