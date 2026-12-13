@@ -20,10 +20,12 @@ The extension shows Instagram's real post page in each slide. On a phone that is
 - **Bottom left:** the author with Follow, the caption (tap to expand), and bubbles for people you follow who liked the post.
 - **Comments:** a sheet over the video, read from Instagram's comments endpoint. The first page is fetched as soon as the slide becomes the current one, so the sheet opens instantly. More comments load as you scroll, replies load on tap, and Back closes the sheet. "Add a comment…" opens Instagram's own comments page for writing.
 - **Share:** Android's share sheet (`InstagramPlugin.share`).
+- **First paint:** the slide draws its Reels layout (rail, shade, author) as soon as it opens, with the grid's thumbnail blurred behind it, and tells the viewer it's ready once that thumbnail shows, so the next posts start loading at once. The real video and counts replace it when the media info arrives.
 - **Swiping:** the slide sends vertical drags to `web/viewer-drag.js`, which moves the viewer 1:1 with the finger and settles on the next, previous or same post.
 
 Other phone-only changes:
 
+- On narrow screens the "Checking for new likes" spinner and the "N new likes" notice float as a pill under the header (`src/style.css`), so they never push the date button and ↻ off screen.
 - `web/mobile.css` hides the line under each post (author, date, "Open on Instagram").
 - Back closes the viewer, the comments sheet or the date picker. On the grid it sends the app to the background.
 - The launcher icon and splash screen use the likesgram heart on white.
