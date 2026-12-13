@@ -3,7 +3,8 @@
  * frame, where the viewer can't see it; slide.js sends the drag here instead
  * ("lgm-drag" messages), and the viewer's list follows the finger one to one. On release it
  * settles on the next or previous post (or back on this one) with a short ease-out, like Reels.
- * app.js notices the new current post by itself (it watches which slide is on screen).
+ * app.js notices the new current post by itself (it watches which slide is on screen). It also
+ * answers the slides' share button and their "lgm-hello" (the post's thumbnail and author from the grid).
  */
 (function () {
   'use strict';
@@ -43,6 +44,21 @@
   window.addEventListener('message', function (e) {
     if (!fromFrame(e, 'lgm-share') || typeof e.data.url !== 'string') return;
     if (window.LikesNative) window.LikesNative.share({ url: e.data.url }).catch(function () {});
+  });
+
+  // A slide that has just started asks what the grid already knows about its post: the
+  // thumbnail (only a link that hasn't expired) and the author. It shows them at once, in its
+  // Reels layout, while it waits for Instagram's media info.
+  window.addEventListener('message', function (e) {
+    if (!fromFrame(e, 'lgm-hello')) return;
+    var code = e.data.code;
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{5,}$/.test(code)) return;
+    var sel = '[href$="/' + code + '/"]';
+    var tile = document.querySelector('#grid a.tile' + sel) || document.querySelector('#side-grid a.stile' + sel);
+    var item = tile && tile._item;
+    var thumb = tile && typeof tile._thumb === 'string' && /^https:\/\//.test(tile._thumb) ? tile._thumb : null;
+    var user = item && item.user && typeof item.user.name === 'string' ? item.user.name : null;
+    try { e.source.postMessage({ likesgram: 'lgm-meta', code: code, thumb: thumb, user: user }, e.origin); } catch (err) { /* frame gone */ }
   });
 
   window.addEventListener('message', function (e) {

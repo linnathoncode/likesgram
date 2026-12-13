@@ -253,7 +253,24 @@ a:hover { text-decoration: underline; }
 .checking .spinner { font-size: 11px; min-height: 0; }
 .checking.notice { background: var(--cta); color: var(--on-cta); font-weight: 600; cursor: pointer; }
 .checking.notice:hover { background: var(--cta-hover); }
-@media (max-width: 560px) { .checking:not(.notice) #checking-text { display: none; } }
+/* Phones: the title row is already full (wordmark, date button, ↻), so the check can't sit in it
+   without pushing the date button and ↻ off the right edge. It floats as a pill just under the
+   header instead, centred over the grid, and takes no room in the row. The wordmark and ↻ keep
+   their size; a long date label is what gives way if the row is ever short of room. */
+@media (max-width: 560px) {
+  .checking {
+    position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); z-index: 1;
+    height: 32px; padding: 0 14px; border-radius: 999px;
+    background: var(--bg); border: 1px solid var(--line-strong); box-shadow: 0 5px 14px rgb(0 0 0 / 16%);
+  }
+  .checking.notice { border-color: var(--cta); }
+  .checking:not(.notice) { pointer-events: none; } /* taps go through to the grid */
+  .checking:not(.notice) #checking-text { display: none; }
+  .title-row > .brand, .title-row > .icon-btn { flex: none; }
+  .title-row > .dates { min-width: 0; }
+  .date-btn { max-width: 100%; }
+  .date-btn .date-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .tile { position: relative; display: block; aspect-ratio: 1 / 1; overflow: hidden; background: var(--sub); color: #fff; scroll-margin: 120px 0 16px; }
 .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }

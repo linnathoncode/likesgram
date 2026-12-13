@@ -15,6 +15,8 @@
  *    them; if Instagram refuses, the slide offers Instagram's full post page instead.
  *  - Bottom left: friends who liked it (bubbles), author with Follow, caption (tap to expand).
  *  - Vertical drags go to the viewer (viewer-drag.js), which moves the list with the finger.
+ *  - The Reels layout is drawn the moment the page is parsed, with the grid's thumbnail blurred
+ *    behind it, so a slide never sits blank while the media info request runs.
  */
 (function () {
   'use strict';
@@ -476,8 +478,73 @@
       if (!comments) setTimeout(fetchComments, 400); // after the video has started
     } else if (e.data.likesgram === 'deactivate') {
       closeSheet();
+    } else if (e.data.likesgram === 'lgm-meta' && e.data.code === CODE) {
+      fillSkeleton(e.data);
     }
   });
+
+  // ---------- first paint: the Reels layout before Instagram answers ----------
+  // The page is drawn in its Reels layout as soon as it's parsed: the right-hand rail, the shade
+  // and the author line, with empty counts. The viewer already knows the post's thumbnail and
+  // author from the grid (viewer-drag.js answers "lgm-hello"), so those go in a moment later, the
+  // thumbnail blurred behind everything. Once it has loaded, the slide tells the viewer it's
+  // ready, so the next post starts loading straight away instead of after the media info
+  // request. The real media and counts replace all this when the media info arrives.
+
+  var backdrop = null;
+
+  function renderSkeleton() {
+    var stage = el('div', 'stage');
+    backdrop = el('div', 'backdrop');
+    stage.appendChild(backdrop);
+    var ui = el('div', 'ui skel');
+    ui.appendChild(el('div', 'shade'));
+    var r = el('div', 'rail');
+    ['heart', 'comment', 'share', 'save'].forEach(function (name) {
+      var b = el('button', 'act');
+      b.type = 'button';
+      b.tabIndex = -1;
+      b.setAttribute('aria-hidden', 'true');
+      b.appendChild(svg(name, false));
+      b.appendChild(el('span'));
+      r.appendChild(b);
+    });
+    ui.appendChild(r);
+    var info = el('div', 'info');
+    var author = el('div', 'author');
+    author.appendChild(el('i'));
+    author.appendChild(el('b'));
+    info.appendChild(author);
+    ui.appendChild(info);
+    root.appendChild(stage);
+    root.appendChild(ui);
+    send('lgm-hello', { code: CODE });
+  }
+
+  function fillSkeleton(meta) {
+    if (state || !backdrop || !backdrop.isConnected) return; // the real post is already showing
+    var name = root.querySelector('.skel .author b');
+    if (name && typeof meta.user === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(meta.user)) name.textContent = meta.user;
+    if (typeof meta.thumb !== 'string' || !/^https:\/\//.test(meta.thumb) || backdrop.firstChild) return;
+    var img = new Image();
+    img.alt = '';
+    img.decoding = 'async';
+    img.addEventListener('load', function () {
+      if (!backdrop || backdrop.firstChild) return;
+      backdrop.appendChild(img);
+      if (!state) send('ready'); // the post's picture is on screen
+    });
+    img.src = meta.thumb;
+  }
+
+  // The real media is painting: fade the blurred thumbnail out.
+  function dropBackdrop() {
+    var b = backdrop;
+    backdrop = null;
+    if (!b || !b.isConnected) return;
+    b.classList.add('gone');
+    setTimeout(function () { b.remove(); }, 250);
+  }
 
   // ---------- loading ----------
 
@@ -501,13 +568,20 @@
     try { sessionStorage.setItem('lgm:info:' + CODE, JSON.stringify({ at: Date.now(), json: json })); } catch (e) { /* full */ }
   }
 
+  // The slide may already have told the viewer it's ready (the thumbnail showed), so the viewer
+  // no longer times it out itself: a media info request that hangs ends here instead.
+  var INFO_TIMEOUT_MS = 15000;
+
   function load() {
     if (!CODE) { failed('unavailable', 'no post code in the address'); return; }
     var hit = cached();
-    var answer = hit ? Promise.resolve(hit) : api('/api/v1/media/' + mediaId(CODE) + '/info/').then(function (r) {
-      if (/\/accounts\/login/.test(r.url) || r.status === 401 || r.status === 403) { failed('login', 'media info: HTTP ' + r.status); return null; }
-      if (!r.ok) { failed('unavailable', 'media info: HTTP ' + r.status); return null; }
-      return r.json().then(function (j) { remember(j); return j; });
+    var answer = hit ? Promise.resolve(hit) : new Promise(function (resolve, reject) {
+      setTimeout(function () { reject(new Error('no answer within ' + INFO_TIMEOUT_MS / 1000 + ' s')); }, INFO_TIMEOUT_MS);
+      api('/api/v1/media/' + mediaId(CODE) + '/info/').then(function (r) {
+        if (/\/accounts\/login/.test(r.url) || r.status === 401 || r.status === 403) { failed('login', 'media info: HTTP ' + r.status); return null; }
+        if (!r.ok) { failed('unavailable', 'media info: HTTP ' + r.status); return null; }
+        return r.json().then(function (j) { remember(j); return j; });
+      }).then(resolve, reject);
     });
     answer.then(function (j) {
       if (!j) return;
@@ -515,13 +589,28 @@
       if (!it) { failed('unavailable', 'media info had no item'); return; }
       state = { it: it, liked: !!it.has_liked, likes: Number(it.like_count) || 0, saved: !!it.has_viewer_saved };
       document.title = (it.user && it.user.username ? '@' + it.user.username : 'Post') + ' • Instagram';
+      // Keep the blurred thumbnail behind the real media until that has painted, so the slide
+      // never flashes black in between.
+      var keep = backdrop && backdrop.firstChild ? backdrop : null;
+      if (!keep) backdrop = null;
       root.textContent = '';
-      root.appendChild(renderMedia(it));
+      var stage = renderMedia(it);
+      root.appendChild(stage);
       root.appendChild(renderInfo(it));
+      if (keep) {
+        stage.insertBefore(keep, stage.firstChild);
+        var first = stage.querySelector('.cell video, .cell img');
+        if (first) {
+          first.addEventListener(first.tagName === 'VIDEO' ? 'loadeddata' : 'load', dropBackdrop);
+          first.addEventListener('error', dropBackdrop);
+        }
+        setTimeout(dropBackdrop, 4000);
+      }
       renderRail();
       watchPlayback();
       if (wantPrefetch) fetchComments();
     }).catch(function (e) {
+      if (state) return; // a late timeout after the post showed
       failed('unavailable', 'media info: ' + ((e && e.message) || e));
     });
   }
@@ -605,5 +694,6 @@
   document.addEventListener('touchend', end, { capture: true, passive: true });
   document.addEventListener('touchcancel', end, { capture: true, passive: true });
 
+  renderSkeleton();
   load();
 })();
