@@ -8,3 +8,7 @@ html { -webkit-tap-highlight-color: transparent; }
   .post { gap: 0; }
   .slide { padding-bottom: 0; }
 }
+
+/* The viewer's list is moved and settled by web/viewer-drag.js, so the browser doesn't snap it.
+   Its snapping could pull the list back to the post it last snapped to. */
+.reel { scroll-snap-type: none; }

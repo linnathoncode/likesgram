@@ -6,7 +6,8 @@
   "scripts": {
     "web": "node scripts/build-web.mjs",
     "sync": "node scripts/build-web.mjs && cap sync android",
-    "apk": "node scripts/build-web.mjs && cap sync android && cd android && gradlew.bat assembleDebug"
+    "apk": "node scripts/build-web.mjs && cap sync android && cd android && gradlew.bat assembleDebug",
+    "test": "node --test"
   },
   "dependencies": {
     "@capacitor/android": "6.2.4",
