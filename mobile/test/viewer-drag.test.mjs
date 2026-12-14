@@ -78,6 +78,7 @@ function setup(source, { posts = 10, chromeSnap = false, cssSnap = 'none' } = {}
     document: { getElementById: (id) => (id === 'reel' ? reel : null), querySelector: () => null },
     window: { addEventListener: (type, fn) => { if (type === 'message') messageHandlers.push(fn); } },
     performance: { now: () => now },
+    Date: { now: () => now },
     requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
     cancelAnimationFrame: () => { frames = []; },
     setTimeout: (fn, ms) => { const t = { fn, at: now + ms }; timers.push(t); return t; },
@@ -126,7 +127,7 @@ function setup(source, { posts = 10, chromeSnap = false, cssSnap = 'none' } = {}
     if (chromeSnap && snapOn()) reel._top = reel.snapTarget * H; // model: re-snap after layout
   }
   const post = () => reel.scrollTop / H;
-  return { reel, tick, runFor, send, swipe, touch, openAt, grow, post };
+  return { reel, tick, runFor, send, swipe, touch, openAt, grow, post, now: () => now };
 }
 
 const near = (a, b) => Math.abs(a - b) < 1e-6;
@@ -221,4 +222,32 @@ test('a scroll the file did not make settles on the nearest post', () => {
   v.reel.scrollTop = 4.7 * H;
   v.runFor(400);
   assert.ok(near(v.post(), 5), `at ${v.post()}`);
+});
+
+test('the list says it is moving while dragged or settling, so app.js holds back loading', () => {
+  const v = setup(SOURCE);
+  v.openAt(2);
+  const moving = () => v.now() < (v.reel._movingUntil || 0);
+  assert.equal(moving(), false);
+  v.send('start', 0);
+  v.send('move', -200); v.tick();
+  assert.equal(moving(), true, 'moving while dragged');
+  v.runFor(600); // the finger holds still on the screen
+  assert.equal(moving(), true, 'still moving while the finger is down and active');
+  v.send('move', -250); v.tick();
+  v.send('end', -250, -1);
+  v.tick();
+  assert.equal(moving(), true, 'moving while it settles');
+  v.runFor(400);
+  assert.equal(moving(), false, 'still once it has settled');
+  assert.ok(near(v.post(), 3));
+});
+
+test('a drag whose end never arrives stops holding back loading after a second', () => {
+  const v = setup(SOURCE);
+  v.openAt(2);
+  v.send('start', 0);
+  v.send('move', -100); v.tick();
+  v.runFor(1100);
+  assert.equal(v.now() < (v.reel._movingUntil || 0), false);
 });

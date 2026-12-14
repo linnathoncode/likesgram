@@ -18,6 +18,11 @@
   var drag = null;    // { top, index, tops: [previous, this, next post's scroll position], height }
   var anim = 0, settling = false, idle = 0;
 
+  // While the list is being dragged or settles, app.js holds back loading and unloading post
+  // pages (heavy work that would make the list stutter). A time, not a flag, so a drag whose
+  // end never arrives can't hold the loading back for good.
+  function moving(ms) { reel._movingUntil = ms ? Date.now() + ms : 0; }
+
   // On the phone this file moves the list itself, so the browser's own scroll snapping stays
   // off (mobile.css sets the same). It used to be turned off for each drag and on again after
   // the settle. Chrome remembers the post it last snapped to, though, and when snapping came
@@ -56,14 +61,15 @@
     cancelAnimationFrame(anim);
     clearTimeout(idle);
     var from = reel.scrollTop, t0 = performance.now();
-    if (Math.abs(target - from) < 0.5) { reel.scrollTop = target; settling = false; return; }
+    if (Math.abs(target - from) < 0.5) { reel.scrollTop = target; settling = false; moving(0); return; }
     settling = true;
+    moving(SETTLE_MS + 200);
     function step(now) {
       var k = Math.min(1, (now - t0) / SETTLE_MS);
       var ease = 1 - Math.pow(1 - k, 3);
       reel.scrollTop = k < 1 ? from + (target - from) * ease : target;
       if (k < 1) anim = requestAnimationFrame(step);
-      else settling = false;
+      else { settling = false; moving(0); }
     }
     anim = requestAnimationFrame(step);
   }
@@ -79,6 +85,7 @@
     var list = slides();
     var index = nearest(list, reel.scrollTop);
     if (index < 0) { drag = null; return; }
+    moving(1000);
     drag = {
       top: reel.scrollTop,
       index: index,
@@ -90,7 +97,9 @@
 
   function dragMove(dy) {
     if (!drag) dragStart();
-    if (drag) reel.scrollTop = drag.top - dy;
+    if (!drag) return;
+    moving(1000);
+    reel.scrollTop = drag.top - dy;
   }
 
   // dy: how far the finger moved (down is positive); v: its speed in px/ms, down is positive.
@@ -98,7 +107,7 @@
     if (!drag) dragStart();
     var d = drag;
     drag = null;
-    if (!d) return;
+    if (!d) { moving(0); return; }
     var step = 0;
     if (dy < -d.height * 0.2 || v < -0.4) step = 1;
     else if (dy > d.height * 0.2 || v > 0.4) step = -1;

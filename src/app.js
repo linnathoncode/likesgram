@@ -765,8 +765,15 @@
     saveSoon();
   }
 
+  // Loading and unloading post pages is heavy, and on the phone every frame shares one thread
+  // with the list, so it waits while the list is being dragged or settling on a post (the
+  // phone's viewer-drag.js sets reel._movingUntil). It checks again every MOVING_POLL_MS.
+  var MOVING_POLL_MS = 50;
+  function listMoving() { return Date.now() < (reel._movingUntil || 0); }
+
   function updateWindow() {
     if (!viewerOpen) return;
+    if (listMoving()) { clearTimeout(settleTimer); settleTimer = setTimeout(updateWindow, MOVING_POLL_MS); return; }
     var i = current;
     var lo = direction > 0 ? i - KEEP_BEHIND : i - KEEP_AHEAD;
     var hi = direction > 0 ? i + KEEP_AHEAD : i + KEEP_BEHIND;
@@ -790,6 +797,7 @@
   }
 
   function drainQueue() {
+    if (listMoving()) { clearTimeout(queueTimer); queueTimer = setTimeout(drainQueue, MOVING_POLL_MS); return; }
     waitingFor = -1;
     while (queue.length) {
       var k = queue.shift();
