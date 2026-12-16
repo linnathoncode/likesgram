@@ -39,6 +39,12 @@
   // list. After a long time away that could be dozens of pages, so one check reads at most
   // this many; the rest load as you scroll down to them, like any other "load more".
   var MAX_CHECK_PAGES = 5;
+  // The grid shows the list a page at a time: the saved list can hold thousands of posts, and
+  // each one is a tile and a viewer slide, so drawing them all made opening the app and every
+  // redraw slow on the phone. A first page of 120 (40 rows of 3) leaves 60 saved posts on screen
+  // even after a check brings the most it reads at once (MAX_CHECK_PAGES, about 60 new likes);
+  // "Show more" adds 60 (20 rows) per tap. The viewer adds the next 60 by itself as you near the end.
+  var PAGE_FIRST = 120, PAGE_MORE = 60;
   var STORE = 'likesgram:session:v4';
 
   var html = document.documentElement;
@@ -77,6 +83,8 @@
   var tab = 'all';
   var dateFilter = null;      // liked-date filter (see dates.js), null for any time
   var view = [], tiles = [], slides = [];
+  var renderLimit = PAGE_FIRST;  // how many posts the grid and viewer show (see PAGE_FIRST)
+  var unrendered = [];           // posts past that, in order, waiting for "Show more"
   var current = -1, viewerOpen = false;
   var settleTimer = null, queueTimer = null, queue = [], waitingFor = -1;
   var direction = 1;                // 1 scrolling down, -1 up: preloads go that way first
@@ -141,7 +149,11 @@
     return true;
   }
 
-  function rebuild() {
+  // Redraws the grid and viewer. Everything shown before stays shown (new likes on top add to
+  // the page rather than push posts off it), unless `fresh` starts again at the first page.
+  function rebuild(fresh) {
+    var last = !fresh && view.length ? view[view.length - 1].id : null;
+    if (fresh) renderLimit = PAGE_FIRST;
     slides.forEach(function (s) { slideObserver.unobserve(s); });
     clearTimeout(queueTimer);
     queue = [];
@@ -151,13 +163,40 @@
     reel.textContent = '';
     sideGrid.textContent = '';
     sideTiles = [];
-    addToView(shown());
+    unrendered = [];
+    var list = shown();
+    if (last) {
+      for (var k = 0, n = 0; k < list.length; k++) {
+        if (matches(list[k])) n++;
+        if (list[k].id === last) { renderLimit = Math.max(renderLimit, n); break; }
+      }
+    }
+    addToView(list);
   }
 
+  function hasUnrendered() { return unrendered.some(matches); }
+
+  // "Show more": the next PAGE_MORE posts.
+  function showMore() {
+    renderLimit = view.length + PAGE_MORE;
+    var rest = unrendered;
+    unrendered = [];
+    addToView(rest);
+  }
+
+  // Adds posts at the end, up to renderLimit; the rest wait in `unrendered`.
   function addToView(list) {
     var gf = document.createDocumentFragment();
     var rf = document.createDocumentFragment();
-    list.forEach(function (it) {
+    var k = unrendered.length ? 0 : list.length;
+    if (!unrendered.length) {
+      for (k = 0; k < list.length; k++) {
+        if (matches(list[k]) && view.length >= renderLimit) break;
+        add(list[k]);
+      }
+    }
+    if (k < list.length) unrendered = unrendered.concat(list.slice(k));
+    function add(it) {
       if (!matches(it)) return;
       var i = view.length;
       view.push(it);
@@ -168,11 +207,18 @@
       slides.push(s);
       rf.appendChild(s);
       slideObserver.observe(s);
-    });
+    }
     grid.appendChild(gf);
     reel.appendChild(rf);
     addSideTiles();
     updateCount();
+    renderStatus();
+  }
+
+  // Near the end of what the viewer shows: the next page of the list, or of your likes.
+  function growViewer() {
+    if (current < view.length - VIEWER_PRELOAD) return;
+    if (hasUnrendered()) showMore(); else loadMore(false, 'end');
   }
 
   // ---------- thumbnails beside the viewer ----------
@@ -367,7 +413,7 @@
   function renderSideMore() {
     var b = $('side-more');
     var growing = loading && !checking;
-    b.hidden = !growing && !jobFor('end');
+    b.hidden = !growing && !jobFor('end') && !hasUnrendered();
     b.disabled = loading;
     b.textContent = growing ? 'Loading…' : 'Load more';
   }
@@ -776,7 +822,7 @@
     markSide(true);
     clearTimeout(settleTimer);
     settleTimer = setTimeout(updateWindow, SETTLE_MS);
-    if (i >= view.length - VIEWER_PRELOAD) loadMore(false, 'end');
+    growViewer();
     saveSoon();
   }
 
@@ -1005,7 +1051,7 @@
       if (failed) return;
       if (!walkFoundOld && !atWalkEnd() && !gapId) { loadMore(false, 'top'); return; }
       if (reason === 'top' && newOnTop > 0) { noticeUntil = Date.now() + NOTICE_MS; renderChecking(); }
-      if (viewerOpen) { if (current >= view.length - VIEWER_PRELOAD) loadMore(false, 'end'); }
+      if (viewerOpen) growViewer();
       else checkSentinel();
     });
   }
@@ -1068,7 +1114,8 @@
 
   function checkSentinel() {
     if (viewerOpen || !started) return;
-    if (sentinel.getBoundingClientRect().top < innerHeight + PRELOAD_PX) loadMore();
+    // Posts already here but not shown wait for "Show more" before fetching more from Instagram.
+    if (!hasUnrendered() && sentinel.getBoundingClientRect().top < innerHeight + PRELOAD_PX) loadMore();
     checkStale();
   }
 
@@ -1127,6 +1174,14 @@
   function statusContent() {
     var box = el('div', 'status-box');
     var actions = el('div', 'status-actions');
+    if ((state === 'idle' || state === 'end') && hasUnrendered()) {
+      var b = el('button', 'button', 'Show more');
+      b.type = 'button';
+      b.id = 'show-more';
+      b.addEventListener('click', function () { showMore(); checkSentinel(); });
+      box.appendChild(b);
+      return box;
+    }
     switch (state) {
       case 'loading':
         box.appendChild(el('div', 'spinner'));
@@ -1173,7 +1228,7 @@
     b.addEventListener('click', function () {
       if (b.dataset.tab === tab) return;
       setTab(b.dataset.tab);
-      rebuild();
+      rebuild(true);
       renderStatus();
       window.scrollTo(0, 0);
       saveSoon();
@@ -1195,7 +1250,7 @@
     walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false; tailReq = null;
     more = true; fetchedAt = 0; checkedAt = 0; pendingRebuild = false;
     checkRun = null; gapId = null;
-    rebuild();
+    rebuild(true);
     window.scrollTo(0, 0);
     setState('idle');
   }
@@ -1228,7 +1283,9 @@
   $('play').addEventListener('click', togglePlay);
   $('side-btn').appendChild(icon('grid'));
   $('side-btn').addEventListener('click', function () { setSide(!sideOpen); });
-  $('side-more').addEventListener('click', function () { loadMore(true, 'end'); });
+  $('side-more').addEventListener('click', function () {
+    if (hasUnrendered()) showMore(); else loadMore(true, 'end');
+  });
   var sideSaved = null;
   try { sideSaved = localStorage.getItem(SIDE_KEY); } catch (e) { /* default: closed */ }
   setSide(sideSaved === '1');
@@ -1302,7 +1359,10 @@
   }
 
   function placeFromSession(ui) {
-    current = view.findIndex(function (it) { return it.id === ui.current; });
+    // The post you were on may be past the first page: show pages up to it.
+    var on = function (it) { return it.id === ui.current; };
+    while (ui.current && !view.some(on) && unrendered.some(on)) showMore();
+    current = view.findIndex(on);
     requestAnimationFrame(function () {
       window.scrollTo(0, ui.scrollY || 0);
       checkSentinel();

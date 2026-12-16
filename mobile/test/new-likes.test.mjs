@@ -1,5 +1,5 @@
 // Tests for checking for new likes (src/app.js): one spinner per check however many pages it
-// reads, and what happens after a long time away. Run from mobile/: npm test (or node --test).
+// reads, and what happens after a long time away. Also the grid's pages ("Show more"). Run from mobile/: npm test (or node --test).
 //
 // They run the real index.html and src/ files in jsdom against a fake Likes screen (pages of 12,
 // newest first) and a saved list in a fake chrome.storage. Timings are shortened. jsdom isn't a
@@ -92,6 +92,9 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, log 
     text: () => box.hidden ? '' : w.document.getElementById('checking-text').textContent,
     count: () => w.document.getElementById('count').textContent,
     click: (id) => w.document.getElementById(id).click(),
+    // Taps "Show more" if it's there.
+    more: () => { const b = w.document.getElementById('show-more'); if (b) b.click(); return !!b; },
+    slides: () => w.document.querySelectorAll('#reel .slide').length,
     retry: () => { const b = w.document.querySelector('#status .link-btn'); if (b) b.click(); return !!b; },
     hide: () => w.dispatchEvent(new w.Event('pagehide')),
     close: () => { closed = true; w.close(); }
@@ -150,7 +153,7 @@ test('long time away (200 new): check stops at 5 pages, rest loads in order as y
   // In a browser the end of the grid coming near starts the next load (an IntersectionObserver,
   // not run here); here "Load more" starts the first and the end of the grid stays near.
   a.near.v = true; a.click('side-more');
-  await until(() => a.ids().length === L.length);
+  await until(() => { a.more(); return a.ids().length === L.length; });
   assert.deepEqual(a.ids(), L);
   assert.deepEqual(a.prefixViolations, []);
   a.close();
@@ -172,7 +175,7 @@ test('gap survives a restart, and a second long gap above it', { skip }, async (
   assert.equal(a.text(), '60+ new likes');
   assert.deepEqual(a.ids(), L.slice(0, 60));
   a.near.v = true; a.click('side-more');
-  await until(() => a.ids().length === L.length, 15000);
+  await until(() => { a.more(); return a.ids().length === L.length; }, 15000);
   assert.deepEqual(a.ids(), L);
   assert.deepEqual(a.prefixViolations, []);
   a.close();
@@ -191,7 +194,7 @@ test('restart with a gap and few new likes: shows above the gap, then fills it',
   assert.equal(a.shows, 1);
   assert.deepEqual(a.ids(), L.slice(0, 65));
   a.near.v = true; a.click('side-more');
-  await until(() => a.ids().length === L.length, 15000);
+  await until(() => { a.more(); return a.ids().length === L.length; }, 15000);
   assert.deepEqual(a.ids(), L);
   assert.deepEqual(a.prefixViolations, []);
   a.close();
@@ -204,7 +207,7 @@ test('Instagram fails mid-check: what was read shows, retry carries on in order'
   await until(() => a.retry !== null && a.w.document.querySelector('#status .link-btn'));
   assert.deepEqual(a.ids(), L.slice(0, 24));
   a.near.v = true; assert.ok(a.retry());
-  await until(() => a.ids().length === L.length);
+  await until(() => { a.more(); return a.ids().length === L.length; });
   assert.deepEqual(a.ids(), L);
   assert.deepEqual(a.prefixViolations, []);
   a.close();
@@ -224,7 +227,57 @@ test('closed in the middle of a check: next visit does not hide the missing like
   assert.ok(g.length >= 24 && g.length < L.length);
   assert.deepEqual(g, L.slice(0, g.length), 'the saved list below the gap waits until the walk gets there');
   a.near.v = true; a.click('side-more');
-  await until(() => a.ids().length === L.length);
+  await until(() => { a.more(); return a.ids().length === L.length; });
   assert.deepEqual(a.ids(), L);
+  a.close();
+});
+
+test('a long saved list shows 120 at first, then 60 more per tap', { skip }, async () => {
+  const L = makeIds('old', 300);
+  const store = {}; seed(store, L);
+  const a = await run(REPO, { list: () => L, store, sentinelNear: true });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(100);
+  assert.equal(a.ids().length, 120);
+  assert.equal(a.fetches.length, 1, 'only the check: no fetching while saved posts wait');
+  assert.ok(a.more());
+  assert.equal(a.ids().length, 180);
+  assert.ok(a.more()); assert.ok(a.more());
+  assert.equal(a.ids().length, 300);
+  assert.equal(a.more(), false, 'no button once everything saved is shown');
+  assert.deepEqual(a.ids(), L);
+  a.close();
+});
+
+test('new likes on top add to the first page instead of pushing saved posts off it', { skip }, async () => {
+  const L = makeIds('new', 24).concat(makeIds('old', 300));
+  const store = {}; seed(store, L.slice(24));
+  const a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  assert.deepEqual(a.ids(), L.slice(0, 144));
+  a.close();
+});
+
+test('the viewer shows the next 60 by itself near the end', { skip }, async () => {
+  const L = makeIds('old', 300);
+  const store = {}; seed(store, L);
+  const a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  assert.equal(a.slides(), 120);
+  a.w.document.querySelectorAll('#grid .tile')[117].click();
+  assert.equal(a.slides(), 180);
+  a.close();
+});
+
+test('a tab switch starts again at the first page', { skip }, async () => {
+  const L = makeIds('old', 300);
+  const store = {}; seed(store, L);
+  const a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  a.more(); a.more();
+  assert.equal(a.ids().length, 240);
+  a.w.document.querySelector('.tab[data-tab="posts"]').click();
+  a.w.document.querySelector('.tab[data-tab="all"]').click();
+  assert.equal(a.ids().length, 120);
   a.close();
 });
