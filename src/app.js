@@ -35,6 +35,10 @@
   var MAX_SCALE = 2.5;                    // big windows get the post big too
   var SESSION_MAX_AGE = 3 * 3600 * 1000;  // Instagram's thumbnail links expire, so don't reuse old ones
   var CHECKING_MIN_MS = 1000;             // the "Checking for new likes" line stays up at least this long
+  // A check for new likes reads one page (about 12 likes) at a time until it meets the saved
+  // list. After a long time away that could be dozens of pages, so one check reads at most
+  // this many; the rest load as you scroll down to them, like any other "load more".
+  var MAX_CHECK_PAGES = 5;
   var STORE = 'likesgram:session:v4';
 
   var html = document.documentElement;
@@ -55,6 +59,16 @@
   var checking = false, pendingRebuild = false;
   var checkingWhat = '';      // why a quiet walk is running: 'top' (new likes) or 'stale' (thumbnails)
   var newOnTop = 0;           // new likes the current check from the top has found so far
+  var newOnTopMore = false;   // ...and it stopped before reading them all
+  // A check from the top is one run of pages: the spinner stays up and the grid is redrawn once,
+  // when the run ends, instead of once per page.
+  var checkRun = null;        // { pages, before } while a check from the top is running
+  // After a check stopped at MAX_CHECK_PAGES without meeting the saved list, some new likes
+  // between what it read and the saved list are still unread. gapId is the first saved post below
+  // them: the grid and viewer show only the posts above it, and walking on fills the gap as you
+  // scroll, appending like a normal "load more". The saved list below stays kept (and saved),
+  // and shows again once the walk gets back to it.
+  var gapId = null;
   var NOTICE_MS = 5000;       // how long "N new likes" stays in the header after a check
   var noticeUntil = 0;
   var loading = false, lastLoad = 0, loadTimer = null;
@@ -137,7 +151,7 @@
     reel.textContent = '';
     sideGrid.textContent = '';
     sideTiles = [];
-    addToView(items);
+    addToView(shown());
   }
 
   function addToView(list) {
@@ -306,8 +320,9 @@
   }
 
   function updateCount() {
-    $('count').textContent = items.length
-      ? items.length.toLocaleString() + (more ? '+' : '') + ' liked'
+    var n = shown().length;
+    $('count').textContent = n
+      ? n.toLocaleString() + (more || gapId ? '+' : '') + ' liked'
       : '';
     renderSideMore();
     renderChecking();
@@ -329,7 +344,7 @@
     var left = checkingShownAt + CHECKING_MIN_MS - Date.now();
     if (!box.hidden && !box.classList.contains('notice') && left > 0) showFor = left;
     else if (noticeUntil > Date.now()) {
-      setChecking(false, newOnTop.toLocaleString() + (newOnTop === 1 ? ' new like' : ' new likes'));
+      setChecking(false, newOnTop.toLocaleString() + (newOnTopMore ? '+' : '') + (newOnTop === 1 && !newOnTopMore ? ' new like' : ' new likes'));
       box.classList.add('notice');
       showFor = noticeUntil - Date.now();
     } else {
@@ -868,9 +883,35 @@
   function atWalkEnd() { return walkPos >= items.length; }
   function idOf(it) { return it.id; }
 
+  // Where the gap is in items (see gapId), or -1 if there's none.
+  function gapAt() {
+    if (!gapId) return -1;
+    for (var k = 0; k < items.length; k++) if (items[k].id === gapId) return k;
+    return -1;
+  }
+  // The posts the grid and viewer show: all of them, or the ones above the gap.
+  function shown() {
+    var g = gapAt();
+    return g >= 0 ? items.slice(0, g) : items;
+  }
+  // The list with a gap at the walk's place, for a check that stops before meeting the saved
+  // list. If an older gap is further down, the posts between are dropped instead: they're read
+  // again, along with whatever's missing around them, as the walk goes on.
+  function cutAtWalk() {
+    var g = gapAt();
+    if (g > walkPos) return { items: items.slice(0, walkPos).concat(items.slice(g)), gapId: gapId };
+    return { items: items, gapId: items[walkPos].id };
+  }
+  // The walk has read past the gap (or its post is gone): the saved list below joins up again.
+  function closeGapIfPassed() {
+    if (!gapId) return;
+    var g = gapAt();
+    if (g < 0 || g < walkPos || walkStuck || !more) gapId = null;
+  }
+
   // Which request a reason calls for: 'walk', 'tail', or null for nothing to do.
   function jobFor(reason) {
-    if (reason === 'top') return 'walk';
+    if (reason === 'top' || reason === 'gap') return 'walk';
     if (reason === 'stale') return walkStuck ? null : 'walk';
     if (atWalkEnd()) return more && !walkStuck ? 'walk' : null;
     if (!more) return null;
@@ -878,7 +919,11 @@
   }
 
   function loadMore(force, reason) {
-    reason = reason || (!walkFoundOld && !atWalkEnd() ? 'top' : 'end');
+    reason = reason || (gapId ? 'gap' : !walkFoundOld && !atWalkEnd() ? 'top' : 'end');
+    // While a check from the top is running, its next page comes first (anything else would
+    // replace its timer); with a gap open, growing the list means walking on into the gap.
+    if (checkRun) reason = 'top';
+    else if (gapId && reason === 'end') reason = 'gap';
     var job = jobFor(reason);
     if (loading || !job) return;
     if (!force && (state === 'login' || state === 'error')) return;
@@ -891,20 +936,24 @@
     var gen = listGen;
     var req = job === 'tail' ? tailReq : walkReq;
     // Growing the list shows the loading signal; checking posts already shown happens quietly.
-    var quiet = !(job === 'tail' || atWalkEnd());
+    var quiet = reason !== 'gap' && !(job === 'tail' || atWalkEnd());
     loading = true;
     checking = quiet;
     checkingWhat = reason;
-    if (reason === 'top' && !req) { newOnTop = 0; noticeUntil = 0; }
+    if (reason === 'top' && !req) { newOnTop = 0; newOnTopMore = false; noticeUntil = 0; }
+    // A check from the top (or a retry of one) starts: one run until it meets the saved list or
+    // reads MAX_CHECK_PAGES. A list growing from empty isn't a check: it shows each page as it comes.
+    if (reason === 'top' && quiet && !checkRun) checkRun = { pages: 0, before: shown().map(idOf) };
     $('refresh').disabled = true;
     if (quiet) updateCount(); else setState('loading');
     API.likedPage(req, req ? null : Dates.toRange(dateFilter)).then(function (page) {
       if (gen !== listGen) return;
       if (!items.length) fetchedAt = Date.now();
       if (job === 'walk' && !req) checkedAt = Date.now();
-      var before = items.map(idOf);
+      var before = shown().map(idOf);
       if (job === 'tail') takeTail(page); else takeWalk(page);
-      showItems(before);
+      if (checkRun) checkRun.pages++;
+      else showItems(before);
       setState(more ? 'idle' : 'end');
       saveSoon();
       saveCacheSoon();
@@ -928,12 +977,33 @@
     }).then(function () {
       if (gen !== listGen) return;
       loading = false;
-      checking = false;
-      updateCount();
       lastLoad = Date.now();
+      var failed = state === 'login' || state === 'error';
+      if (checkRun && !walkFoundOld && !atWalkEnd()) {
+        if (!failed && (checkRun.pages < MAX_CHECK_PAGES || dateFilter)) {
+          // More new likes on the next page: keep the spinner up and read it.
+          updateCount();
+          loadMore(false, 'top');
+          return;
+        }
+        if (!dateFilter) {
+          // Too many to read in one go (or Instagram stopped answering): show what this check
+          // found and leave the rest for when you scroll down to them (or retry).
+          var cut = cutAtWalk();
+          items = cut.items;
+          gapId = cut.gapId;
+          newOnTopMore = true;
+          if (!failed) console.info('Likesgram: stopped checking after ' + MAX_CHECK_PAGES + ' pages; the rest of your new likes load as you scroll.');
+        }
+      }
+      var run = checkRun;
+      checkRun = null;
+      checking = false;
       $('refresh').disabled = false;
-      if (state === 'login' || state === 'error') return;
-      if (!walkFoundOld && !atWalkEnd()) { loadMore(false, 'top'); return; }
+      if (run) showItems(run.before);
+      updateCount();
+      if (failed) return;
+      if (!walkFoundOld && !atWalkEnd() && !gapId) { loadMore(false, 'top'); return; }
       if (reason === 'top' && newOnTop > 0) { noticeUntil = Date.now() + NOTICE_MS; renderChecking(); }
       if (viewerOpen) { if (current >= view.length - VIEWER_PRELOAD) loadMore(false, 'end'); }
       else checkSentinel();
@@ -966,6 +1036,7 @@
       more = true;
       tailReq = null;
     }
+    closeGapIfPassed();
   }
 
   function takeTail(page) {
@@ -980,8 +1051,9 @@
   // the grid in place (after the viewer closes, if it's open, so the post you're on stays put).
   function showItems(before) {
     seen = new Set(items.map(idOf));
-    var appended = before.length <= items.length && before.every(function (id, k) { return items[k].id === id; });
-    if (appended) addToView(items.slice(before.length));
+    var now = shown();
+    var appended = before.length <= now.length && before.every(function (id, k) { return now[k].id === id; });
+    if (appended) addToView(now.slice(before.length));
     else if (viewerOpen) pendingRebuild = true;
     else rebuildKeepingPlace();
     refreshThumbs();
@@ -1122,6 +1194,7 @@
     unavailable.clear();
     walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false; tailReq = null;
     more = true; fetchedAt = 0; checkedAt = 0; pendingRebuild = false;
+    checkRun = null; gapId = null;
     rebuild();
     window.scrollTo(0, 0);
     setState('idle');
@@ -1130,7 +1203,7 @@
   // ↻: check Instagram again from the top, over the grid that's already shown (new likes go on
   // top, unliked ones drop out). With nothing loaded yet, it just loads.
   $('refresh').addEventListener('click', function () {
-    if (loading) return;
+    if (loading || checkRun) return;
     walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false;
     if (!items.length) more = true;
     loadMore(true, items.length ? 'top' : 'end');
@@ -1207,7 +1280,10 @@
   function saveCache() {
     cacheTimer = null;
     if (dateFilter || !account || !items.length) return;
-    Cache.save(account, { items: items, tailReq: atWalkEnd() ? walkReq : tailReq, more: more, checkedAt: checkedAt })
+    // Closed in the middle of a check: save it with a gap where the check had got to, so the next
+    // visit doesn't take the saved list below for everything that's new.
+    var d = checkRun && !walkFoundOld && !atWalkEnd() ? cutAtWalk() : { items: items, gapId: gapId };
+    Cache.save(account, { items: d.items, tailReq: atWalkEnd() ? walkReq : tailReq, more: more, checkedAt: checkedAt, gapId: d.gapId })
       .catch(function (e) { console.warn('Likesgram: couldn’t save your like list for next time:', e); });
   }
   window.addEventListener('pagehide', function () {
@@ -1273,6 +1349,8 @@
     tailReq = d.tailReq || null;
     more = d.more !== false;
     checkedAt = d.checkedAt || 0;
+    gapId = d.gapId || null;
+    if (gapAt() <= 0) gapId = null; // nothing above it to show: just walk on from the top
     fetchedAt = Date.now();
     rebuild();
     setState(more ? 'idle' : 'end');
