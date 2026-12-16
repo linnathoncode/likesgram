@@ -1,0 +1,230 @@
+// Tests for checking for new likes (src/app.js): one spinner per check however many pages it
+// reads, and what happens after a long time away. Run from mobile/: npm test (or node --test).
+//
+// They run the real index.html and src/ files in jsdom against a fake Likes screen (pages of 12,
+// newest first) and a saved list in a fake chrome.storage. Timings are shortened. jsdom isn't a
+// dependency of the app: install it once with `npm install --no-save jsdom` to run these;
+// without it they're skipped.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+let JSDOM, VirtualConsole;
+try { ({ JSDOM, VirtualConsole } = await import('jsdom')); } catch (e) { /* skipped below */ }
+const REPO = process.env.LIKESGRAM_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const skip = JSDOM ? false : 'jsdom is not installed (npm install --no-save jsdom)';
+
+// Runs Likesgram's real index.html + src/*.js in jsdom against a fake Likes screen.
+
+const PAGE = 12;
+function makeIds(prefix, n) { return Array.from({ length: n }, (_, i) => prefix + i); }
+const item = (id) => ({ id, url: 'https://www.instagram.com/p/' + id + '/', kind: 'reel', thumb: 'https://x/' + id + '.jpg', user: { name: 'u' } });
+
+async function run(repo, { list, store, sentinelNear = true, failOn = null, log = false }) {
+  const vc = new VirtualConsole();
+  if (log) vc.sendTo(console, { omitJSDOMErrors: true });
+  vc.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) console.error('jsdomError', e.message); });
+  let html = readFileSync(join(repo, 'index.html'), 'utf8').replace(/<script[^>]*src=[^>]*><\/script>/g, '');
+  const dom = new JSDOM(html, { url: 'chrome-extension://abc/index.html', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc });
+  const w = dom.window;
+  const fetches = [];
+  let calls = 0, closed = false;
+  w.scrollTo = w.scrollBy = () => {};
+  w.Element.prototype.scrollIntoView = function () {};
+  w.IntersectionObserver = class { constructor() {} observe() {} unobserve() {} disconnect() {} };
+  w.ResizeObserver = class { constructor() {} observe() {} unobserve() {} disconnect() {} };
+  w.chrome = {
+    runtime: { id: 'abc' },
+    tabs: { getCurrent: async () => ({ id: 5 }) },
+    declarativeNetRequest: { getSessionRules: async () => [], updateSessionRules: async () => {} },
+    cookies: { get: async () => ({ value: '42' }), getAll: async () => [], onChanged: { addListener() {} } },
+    storage: { local: {
+      get: async (k) => (store[k] !== undefined ? { [k]: JSON.parse(store[k]) } : {}),
+      set: async (o) => { for (const k in o) store[k] = JSON.stringify(o[k]); }
+    } }
+  };
+  w.LikesApi = {
+    likedPage: (next) => new Promise((res, rej) => setTimeout(() => {
+      if (closed) return; // the window is gone: never answer
+      calls++;
+      const off = next ? next.off : 0;
+      fetches.push(off);
+      if (failOn && failOn(calls)) { rej(new Error('fake failure')); return; }
+      const ids = list().slice(off, off + PAGE);
+      const more = off + PAGE < list().length;
+      res({ items: ids.map(item), next: more ? { off: off + PAGE } : null, more });
+    }, 5))
+  };
+  let app = readFileSync(join(repo, 'src/app.js'), 'utf8')
+    .replace('var LOAD_GAP_MS = 1500;', 'var LOAD_GAP_MS = 15;')
+    .replace('var CHECKING_MIN_MS = 1000;', 'var CHECKING_MIN_MS = 10;')
+    .replace('var NOTICE_MS = 5000;', 'var NOTICE_MS = 40;');
+  for (const f of ['src/dates.js', 'src/cache.js']) w.eval(readFileSync(join(repo, f), 'utf8'));
+  const sentinel = w.document.getElementById('sentinel');
+  const near = { v: sentinelNear };
+  sentinel.getBoundingClientRect = () => ({ top: near.v ? 0 : 1e7, bottom: 0 });
+
+  // Count how many times the checking pill appears with its spinner (= the animation starts).
+  const box = w.document.getElementById('checking');
+  const spin = w.document.getElementById('checking-spin');
+  let shows = 0, wasShowingSpin = false;
+  const ids = () => Array.from(w.document.querySelectorAll('#grid .tile')).map((a) => a._item.id);
+  const prefixViolations = [];
+  const watch = () => {
+    const showingSpin = !box.hidden && !spin.hidden;
+    if (showingSpin && !wasShowingSpin) shows++;
+    wasShowingSpin = showingSpin;
+  };
+  new w.MutationObserver(watch).observe(box, { attributes: true, subtree: true });
+  new w.MutationObserver(() => {
+    const g = ids(), L = list();
+    if (!g.length || g[0] !== L[0]) return; // the saved list, shown before the check
+    for (let k = 0; k < g.length; k++) if (g[k] !== L[k]) { prefixViolations.push({ at: k, got: g[k], want: L[k], len: g.length }); break; }
+  }).observe(w.document.getElementById('grid'), { childList: true });
+  w.eval(app);
+  return {
+    w, ids, near, fetches,
+    get shows() { return shows; },
+    prefixViolations,
+    text: () => box.hidden ? '' : w.document.getElementById('checking-text').textContent,
+    count: () => w.document.getElementById('count').textContent,
+    click: (id) => w.document.getElementById(id).click(),
+    retry: () => { const b = w.document.querySelector('#status .link-btn'); if (b) b.click(); return !!b; },
+    hide: () => w.dispatchEvent(new w.Event('pagehide')),
+    close: () => { closed = true; w.close(); }
+  };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 8000) {
+  const t = Date.now();
+  while (Date.now() - t < ms) { if (fn()) return true; await sleep(10); }
+  return false;
+}
+function seed(store, ids, extra = {}) {
+  store['likesgram:likes:v1:42'] = JSON.stringify({ items: ids.map(item), tailReq: null, more: true, checkedAt: 1, savedAt: 1, ...extra });
+}
+
+
+test('24 new likes over 100 saved: one animation, all new reels shown', { skip }, async () => {
+  const L = makeIds('new', 24).concat(makeIds('old', 100));
+  const store = {}; seed(store, L.slice(24));
+  const a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  assert.equal(a.text(), '24 new likes');
+  assert.equal(a.shows, 1, 'spinner appeared ' + a.shows + ' times');
+  assert.deepEqual(a.ids(), L);
+  assert.deepEqual(a.prefixViolations, []);
+  a.close();
+});
+
+test('refresh button: one animation per refresh too', { skip }, async () => {
+  let L = makeIds('old', 100);
+  const store = {}; seed(store, L);
+  const a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(100);
+  const before = a.shows;
+  L = makeIds('fresh', 30).concat(L);
+  a.click('refresh');
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  assert.equal(a.text(), '30 new likes');
+  assert.equal(a.shows - before, 1);
+  assert.deepEqual(a.ids(), L);
+  a.close();
+});
+
+test('long time away (200 new): check stops at 5 pages, rest loads in order as you scroll', { skip }, async () => {
+  const L = makeIds('new', 200).concat(makeIds('old', 100));
+  const store = {}; seed(store, L.slice(200));
+  const a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  assert.equal(a.text(), '60+ new likes');
+  assert.equal(a.shows, 1);
+  assert.deepEqual(a.ids(), L.slice(0, 60), 'only the new likes read so far are shown');
+  assert.equal(a.fetches.length, 5);
+  assert.match(a.count(), /^60\+ liked/);
+  // Scroll to the bottom: the rest loads as a normal "load more", appended in order.
+  // In a browser the end of the grid coming near starts the next load (an IntersectionObserver,
+  // not run here); here "Load more" starts the first and the end of the grid stays near.
+  a.near.v = true; a.click('side-more');
+  await until(() => a.ids().length === L.length);
+  assert.deepEqual(a.ids(), L);
+  assert.deepEqual(a.prefixViolations, []);
+  a.close();
+});
+
+test('gap survives a restart, and a second long gap above it', { skip }, async () => {
+  let L = makeIds('new', 200).concat(makeIds('old', 100));
+  const store = {}; seed(store, L.slice(200));
+  let a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  a.hide(); await sleep(50); a.close();
+  const saved = JSON.parse(store['likesgram:likes:v1:42']);
+  assert.equal(saved.gapId, 'old0');
+  assert.equal(saved.items.length, 160);
+  // Away again: 100 more new likes.
+  L = makeIds('newer', 100).concat(L);
+  a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  assert.equal(a.text(), '60+ new likes');
+  assert.deepEqual(a.ids(), L.slice(0, 60));
+  a.near.v = true; a.click('side-more');
+  await until(() => a.ids().length === L.length, 15000);
+  assert.deepEqual(a.ids(), L);
+  assert.deepEqual(a.prefixViolations, []);
+  a.close();
+});
+
+test('restart with a gap and few new likes: shows above the gap, then fills it', { skip }, async () => {
+  let L = makeIds('new', 200).concat(makeIds('old', 100));
+  const store = {}; seed(store, L.slice(200));
+  let a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  a.hide(); await sleep(50); a.close();
+  L = makeIds('newer', 5).concat(L);
+  a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => /^\d[\d,+]* new like/.test(a.text()));
+  assert.equal(a.text(), '5 new likes');
+  assert.equal(a.shows, 1);
+  assert.deepEqual(a.ids(), L.slice(0, 65));
+  a.near.v = true; a.click('side-more');
+  await until(() => a.ids().length === L.length, 15000);
+  assert.deepEqual(a.ids(), L);
+  assert.deepEqual(a.prefixViolations, []);
+  a.close();
+});
+
+test('Instagram fails mid-check: what was read shows, retry carries on in order', { skip }, async () => {
+  const L = makeIds('new', 40).concat(makeIds('old', 100));
+  const store = {}; seed(store, L.slice(40));
+  const a = await run(REPO, { list: () => L, store, sentinelNear: false, failOn: (n) => n === 3 });
+  await until(() => a.retry !== null && a.w.document.querySelector('#status .link-btn'));
+  assert.deepEqual(a.ids(), L.slice(0, 24));
+  a.near.v = true; assert.ok(a.retry());
+  await until(() => a.ids().length === L.length);
+  assert.deepEqual(a.ids(), L);
+  assert.deepEqual(a.prefixViolations, []);
+  a.close();
+});
+
+test('closed in the middle of a check: next visit does not hide the missing likes', { skip }, async () => {
+  let L = makeIds('new', 40).concat(makeIds('old', 100));
+  const store = {}; seed(store, L.slice(40));
+  let a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => a.fetches.length >= 2);
+  a.hide(); await sleep(30); a.close();
+  assert.equal(a.fetches.length < 4, true, 'closed before the check met the saved list');
+  assert.equal(JSON.parse(store['likesgram:likes:v1:42']).gapId, 'old0');
+  a = await run(REPO, { list: () => L, store, sentinelNear: false });
+  await until(() => a.text() === '' && a.fetches.length >= 1);
+  const g = a.ids();
+  assert.ok(g.length >= 24 && g.length < L.length);
+  assert.deepEqual(g, L.slice(0, g.length), 'the saved list below the gap waits until the walk gets there');
+  a.near.v = true; a.click('side-more');
+  await until(() => a.ids().length === L.length);
+  assert.deepEqual(a.ids(), L);
+  a.close();
+});

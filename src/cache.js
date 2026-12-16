@@ -111,7 +111,7 @@
 
   function key(account) { return PREFIX + account; }
 
-  // { items, tailReq, more, checkedAt, savedAt } or null.
+  // { items, tailReq, more, checkedAt, gapId, savedAt } or null.
   async function load(account) {
     var k = key(account);
     var o = await chrome.storage.local.get(k);
@@ -124,7 +124,7 @@
     var o = {};
     o[key(account)] = {
       items: d.items, tailReq: d.tailReq || null, more: !!d.more,
-      checkedAt: d.checkedAt || 0, savedAt: Date.now()
+      checkedAt: d.checkedAt || 0, gapId: d.gapId || null, savedAt: Date.now()
     };
     await chrome.storage.local.set(o);
   }
