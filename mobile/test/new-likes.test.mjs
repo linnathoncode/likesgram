@@ -1,5 +1,5 @@
 // Tests for checking for new likes (src/app.js): one spinner per check however many pages it
-// reads, and what happens after a long time away. Also the grid's pages ("Show more"). Run from mobile/: npm test (or node --test).
+// reads, and what happens after a long time away. Also the grid's and feed's pages ("Load more"). Run from mobile/: npm test (or node --test).
 //
 // They run the real index.html and src/ files in jsdom against a fake Likes screen (pages of 12,
 // newest first) and a saved list in a fake chrome.storage. Timings are shortened. jsdom isn't a
@@ -92,8 +92,10 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, log 
     text: () => box.hidden ? '' : w.document.getElementById('checking-text').textContent,
     count: () => w.document.getElementById('count').textContent,
     click: (id) => w.document.getElementById(id).click(),
-    // Taps "Show more" if it's there.
+    // Taps the grid's "Load more" if it's there.
     more: () => { const b = w.document.getElementById('show-more'); if (b) b.click(); return !!b; },
+    // Taps the viewer's "Load more" (on its last post) if it's there.
+    viewerMore: () => { const b = w.document.getElementById('viewer-more'); if (b && !w.document.getElementById('viewer-status').hidden) b.click(); return !!b; },
     slides: () => w.document.querySelectorAll('#reel .slide').length,
     retry: () => { const b = w.document.querySelector('#status .link-btn'); if (b) b.click(); return !!b; },
     hide: () => w.dispatchEvent(new w.Event('pagehide')),
@@ -244,8 +246,29 @@ test('a long saved list shows 120 at first, then 60 more per tap', { skip }, asy
   assert.equal(a.ids().length, 180);
   assert.ok(a.more()); assert.ok(a.more());
   assert.equal(a.ids().length, 300);
-  assert.equal(a.more(), false, 'no button once everything saved is shown');
   assert.deepEqual(a.ids(), L);
+  assert.equal(a.fetches.length, 1, 'showing saved posts fetched nothing');
+  a.close();
+});
+
+test('past the saved list, each tap reads one page from Instagram, and scrolling reads none', { skip }, async () => {
+  const L = makeIds('old', 200);
+  const store = {}; seed(store, L.slice(0, 130), { tailReq: { off: 130 } });
+  const a = await run(REPO, { list: () => L, store, sentinelNear: true });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(100);
+  assert.equal(a.fetches.length, 1, 'only the check');
+  assert.ok(a.more());
+  assert.equal(a.ids().length, 130, 'the last 10 saved posts, no fetch');
+  assert.equal(a.fetches.length, 1);
+  await sleep(200);
+  assert.equal(a.fetches.length, 1, 'the end of the grid coming near loads nothing');
+  assert.ok(a.more());
+  await until(() => a.ids().length > 130);
+  await sleep(100);
+  assert.equal(a.fetches.length, 2, 'one page per tap');
+  assert.equal(a.ids().length, 142);
+  assert.deepEqual(a.ids(), L.slice(0, 142));
   a.close();
 });
 
@@ -258,14 +281,28 @@ test('new likes on top add to the first page instead of pushing saved posts off 
   a.close();
 });
 
-test('the viewer shows the next 60 by itself near the end', { skip }, async () => {
+test('the feed stops at the end of the page and shows Load more on its last post', { skip }, async () => {
   const L = makeIds('old', 300);
-  const store = {}; seed(store, L);
+  const store = {}; seed(store, L.slice(0, 180), { tailReq: { off: 180 } });
   const a = await run(REPO, { list: () => L, store, sentinelNear: false });
   await until(() => a.fetches.length >= 1 && a.text() === '');
   assert.equal(a.slides(), 120);
-  a.w.document.querySelectorAll('#grid .tile')[117].click();
-  assert.equal(a.slides(), 180);
+  const tiles = () => a.w.document.querySelectorAll('#grid .tile');
+  tiles()[117].click();
+  assert.equal(a.slides(), 120, 'nothing added by itself near the end');
+  assert.equal(a.viewerMore(), false, 'no button before the last post');
+  tiles()[119].click();
+  assert.ok(a.viewerMore(), 'Load more on the last post');
+  assert.equal(a.slides(), 180, '60 more from the saved list');
+  assert.equal(a.fetches.length, 1);
+  tiles()[179].click();
+  await sleep(100);
+  assert.equal(a.fetches.length, 1, 'no fetch by itself at the end of the saved list');
+  assert.ok(a.viewerMore());
+  await until(() => a.slides() > 180);
+  await sleep(100);
+  assert.equal(a.slides(), 192, 'one page from Instagram');
+  assert.equal(a.fetches.length, 2);
   a.close();
 });
 

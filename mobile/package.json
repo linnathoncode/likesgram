@@ -1,7 +1,7 @@
 {
   "name": "likesgram-mobile",
   "private": true,
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Android build of likesgram (personal sideload only)",
   "scripts": {
     "web": "node scripts/build-web.mjs",

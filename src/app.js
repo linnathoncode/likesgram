@@ -17,8 +17,7 @@
   // Tuning. Like-list pages are fetched only as you near the end of what's loaded, with a gap
   // between requests. Post pages are heavy, so only the current one and its neighbours are kept.
   var LOAD_GAP_MS = 1500;
-  var PRELOAD_PX = 1500;                  // fetch the next page this far before the grid ends
-  var VIEWER_PRELOAD = 5;                 // ...or this many posts before the end in the viewer
+  var PRELOAD_PX = 1500;                  // refresh expired thumbnails this far below the screen
   var FRAME_AHEAD = 2, FRAME_BEHIND = 1;  // post pages preloaded around the current one (ahead = the way you're scrolling)
   var KEEP_AHEAD = 3, KEEP_BEHIND = 1;    // further than this, post pages are unloaded
   var FRAME_GAP_MS = 800;                 // the next preload starts when the last one shows its post, or after this
@@ -37,13 +36,14 @@
   var CHECKING_MIN_MS = 1000;             // the "Checking for new likes" line stays up at least this long
   // A check for new likes reads one page (about 12 likes) at a time until it meets the saved
   // list. After a long time away that could be dozens of pages, so one check reads at most
-  // this many; the rest load as you scroll down to them, like any other "load more".
+  // this many; the rest load with "Load more", like any other page.
   var MAX_CHECK_PAGES = 5;
   // The grid shows the list a page at a time: the saved list can hold thousands of posts, and
   // each one is a tile and a viewer slide, so drawing them all made opening the app and every
   // redraw slow on the phone. A first page of 120 (40 rows of 3) leaves 60 saved posts on screen
   // even after a check brings the most it reads at once (MAX_CHECK_PAGES, about 60 new likes);
-  // "Show more" adds 60 (20 rows) per tap. The viewer adds the next 60 by itself as you near the end.
+  // "Load more" (under the grid, or on the viewer's last post) adds the next 60 (20 rows) from the
+  // cache per tap; past the cache, each tap reads one page from Instagram (see morePage).
   var PAGE_FIRST = 120, PAGE_MORE = 60;
   var STORE = 'likesgram:session:v4';
 
@@ -84,7 +84,7 @@
   var dateFilter = null;      // liked-date filter (see dates.js), null for any time
   var view = [], tiles = [], slides = [];
   var renderLimit = PAGE_FIRST;  // how many posts the grid and viewer show (see PAGE_FIRST)
-  var unrendered = [];           // posts past that, in order, waiting for "Show more"
+  var unrendered = [];           // posts past that, in order, waiting for "Load more"
   var current = -1, viewerOpen = false;
   var settleTimer = null, queueTimer = null, queue = [], waitingFor = -1;
   var direction = 1;                // 1 scrolling down, -1 up: preloads go that way first
@@ -176,13 +176,38 @@
 
   function hasUnrendered() { return unrendered.some(matches); }
 
-  // "Show more": the next PAGE_MORE posts.
+  // The next PAGE_MORE posts from those already loaded (none fetched).
   function showMore() {
     renderLimit = view.length + PAGE_MORE;
     var rest = unrendered;
     unrendered = [];
     addToView(rest);
   }
+
+  // "Load more" (under the grid, on the viewer's last post, or in its sidebar). Posts already in
+  // the cache come PAGE_MORE at a time; past the cache, each tap reads one page of likes from
+  // Instagram (about 12; Instagram picks the size). Nothing loads by itself as you scroll.
+  var TAP_PAGES = 3;  // a tap that shows nothing new (say, no reels on that page) reads up to this many
+  var tapLeft = 0, tapFrom = 0;
+  function morePage() {
+    if (hasUnrendered()) { showMore(); return; }
+    if (loading || !canShowMore()) return;
+    renderLimit = Math.max(renderLimit, view.length + PAGE_MORE);
+    tapLeft = TAP_PAGES - 1;
+    tapFrom = view.length;
+    loadMore(true, 'end');
+  }
+
+  // A tap's page came in: if it showed nothing new on this tab, read the next one (up to TAP_PAGES).
+  function afterTap() {
+    if (tapLeft <= 0) return;
+    if (view.length > tapFrom || hasUnrendered() || !canShowMore()) { tapLeft = 0; return; }
+    tapLeft--;
+    loadMore(true, 'end');
+  }
+
+  // There's more to show after the last post: in the cache, or still on Instagram.
+  function canShowMore() { return hasUnrendered() || !!jobFor(gapId ? 'gap' : 'end'); }
 
   // Adds posts at the end, up to renderLimit; the rest wait in `unrendered`.
   function addToView(list) {
@@ -215,11 +240,8 @@
     renderStatus();
   }
 
-  // Near the end of what the viewer shows: the next page of the list, or of your likes.
-  function growViewer() {
-    if (current < view.length - VIEWER_PRELOAD) return;
-    if (hasUnrendered()) showMore(); else loadMore(false, 'end');
-  }
+  // The viewer never loads by itself: its last post shows "Load more" (see renderStatus).
+  function growViewer() { renderStatus(); }
 
   // ---------- thumbnails beside the viewer ----------
   // The grid button (or g) opens small thumbnails of every loaded post next to the viewer. The
@@ -409,11 +431,11 @@
     box.hidden = false;
   }
 
-  // "Load more" under the thumbnails: fetches the next page of likes; gone once everything's loaded.
+  // "Load more" under the thumbnails (see morePage); gone once everything's loaded.
   function renderSideMore() {
     var b = $('side-more');
     var growing = loading && !checking;
-    b.hidden = !growing && !jobFor('end') && !hasUnrendered();
+    b.hidden = !growing && !canShowMore();
     b.disabled = loading;
     b.textContent = growing ? 'Loading…' : 'Load more';
   }
@@ -1039,7 +1061,7 @@
           items = cut.items;
           gapId = cut.gapId;
           newOnTopMore = true;
-          if (!failed) console.info('Likesgram: stopped checking after ' + MAX_CHECK_PAGES + ' pages; the rest of your new likes load as you scroll.');
+          if (!failed) console.info('Likesgram: stopped checking after ' + MAX_CHECK_PAGES + ' pages; the rest of your new likes load with Load more.');
         }
       }
       var run = checkRun;
@@ -1048,11 +1070,13 @@
       $('refresh').disabled = false;
       if (run) showItems(run.before);
       updateCount();
+      renderStatus();  // the load is over: "Load more" can show again
       if (failed) return;
       if (!walkFoundOld && !atWalkEnd() && !gapId) { loadMore(false, 'top'); return; }
       if (reason === 'top' && newOnTop > 0) { noticeUntil = Date.now() + NOTICE_MS; renderChecking(); }
       if (viewerOpen) growViewer();
       else checkSentinel();
+      afterTap();
     });
   }
 
@@ -1114,8 +1138,7 @@
 
   function checkSentinel() {
     if (viewerOpen || !started) return;
-    // Posts already here but not shown wait for "Show more" before fetching more from Instagram.
-    if (!hasUnrendered() && sentinel.getBoundingClientRect().top < innerHeight + PRELOAD_PX) loadMore();
+    // More posts come only with "Load more"; scrolling just refreshes expired thumbnails.
     checkStale();
   }
 
@@ -1157,11 +1180,13 @@
     var box = statusContent();
     if (box) statusEl.appendChild(box);
 
+    var atEnd = viewerOpen && current >= 0 && current >= view.length - 1;
     var inViewer = viewerOpen && (state === 'login' || state === 'error' ||
-      (state === 'loading' && current >= view.length - 2));
+      (state === 'loading' && current >= view.length - 2) ||
+      (atEnd && !loading && (state === 'idle' || state === 'end') && canShowMore()));
     vstatus.textContent = '';
     vstatus.hidden = !inViewer;
-    if (inViewer) vstatus.appendChild(statusContent());
+    if (inViewer) vstatus.appendChild(statusContent(true));
   }
 
   function retryButton() {
@@ -1171,14 +1196,14 @@
     return b;
   }
 
-  function statusContent() {
+  function statusContent(inViewer) {
     var box = el('div', 'status-box');
     var actions = el('div', 'status-actions');
-    if ((state === 'idle' || state === 'end') && hasUnrendered()) {
-      var b = el('button', 'button', 'Show more');
+    if ((state === 'idle' || state === 'end') && !loading && canShowMore()) {
+      var b = el('button', 'button', 'Load more');
       b.type = 'button';
-      b.id = 'show-more';
-      b.addEventListener('click', function () { showMore(); checkSentinel(); });
+      b.id = inViewer ? 'viewer-more' : 'show-more';
+      b.addEventListener('click', morePage);
       box.appendChild(b);
       return box;
     }
@@ -1284,7 +1309,7 @@
   $('side-btn').appendChild(icon('grid'));
   $('side-btn').addEventListener('click', function () { setSide(!sideOpen); });
   $('side-more').addEventListener('click', function () {
-    if (hasUnrendered()) showMore(); else loadMore(true, 'end');
+    morePage();
   });
   var sideSaved = null;
   try { sideSaved = localStorage.getItem(SIDE_KEY); } catch (e) { /* default: closed */ }
