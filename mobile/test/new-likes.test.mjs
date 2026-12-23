@@ -23,7 +23,7 @@ const PAGE = 12;
 function makeIds(prefix, n) { return Array.from({ length: n }, (_, i) => prefix + i); }
 const item = (id) => ({ id, url: 'https://www.instagram.com/p/' + id + '/', kind: 'reel', thumb: 'https://x/' + id + '.jpg', user: { name: 'u' } });
 
-async function run(repo, { list, store, sentinelNear = true, failOn = null, log = false }) {
+async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, log = false }) {
   const vc = new VirtualConsole();
   if (log) vc.sendTo(console, { omitJSDOMErrors: true });
   vc.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) console.error('jsdomError', e.message); });
@@ -52,14 +52,15 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, log 
       calls++;
       const off = next ? next.off : 0;
       fetches.push(off);
+      if (tailFail && next && next.tail && tailFail(calls)) { rej(tailFail(calls)); return; }
       if (failOn && failOn(calls)) { rej(new Error('fake failure')); return; }
       const ids = list().slice(off, off + PAGE);
       const more = off + PAGE < list().length;
-      res({ items: ids.map(item), next: more ? { off: off + PAGE } : null, more });
+      res({ items: ids.map(freshThumbs || item), next: more ? { off: off + PAGE } : null, more });
     }, 5))
   };
   let app = readFileSync(join(repo, 'src/app.js'), 'utf8')
-    .replace('var LOAD_GAP_MS = 1500;', 'var LOAD_GAP_MS = 15;')
+    .replace('var LOAD_GAP_MS = 1500;', 'var LOAD_GAP_MS = ' + gap + ';')
     .replace('var CHECKING_MIN_MS = 1000;', 'var CHECKING_MIN_MS = 10;')
     .replace('var NOTICE_MS = 5000;', 'var NOTICE_MS = 40;');
   for (const f of ['src/dates.js', 'src/cache.js']) w.eval(readFileSync(join(repo, f), 'utf8'));
@@ -316,5 +317,98 @@ test('a tab switch starts again at the first page', { skip }, async () => {
   a.w.document.querySelector('.tab[data-tab="posts"]').click();
   a.w.document.querySelector('.tab[data-tab="all"]').click();
   assert.equal(a.ids().length, 120);
+  a.close();
+});
+
+// Thumbnail links that have expired (or not), as in Instagram's oe= parameter.
+const withExpiry = (seconds) => (id) => ({ ...item(id), thumb: 'https://x/' + id + '.jpg?oe=' + Math.floor(Date.now() / 1000 + seconds).toString(16).padStart(8, '0') });
+const expired = withExpiry(-86400), fresh = withExpiry(86400);
+const refused = () => Object.assign(new Error('fake refusal'), { refused: true });
+const status = (a) => a.w.document.getElementById('status').textContent;
+const stale = (a) => a.w.document.querySelectorAll('#grid .stale').length;
+
+test('Load more while expired thumbnails refresh: the tap is read next, then the refresh goes on', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seed(store, L.slice(0, 120), { items: L.slice(0, 120).map(expired), tailReq: { off: 120, tail: 1 } });
+  const a = await run(REPO, { list: () => L, store, sentinelNear: true, freshThumbs: fresh });
+  await until(() => /Refreshing/.test(a.text()));
+  assert.ok(stale(a) > 60, 'the refresh has a long way to go');
+  const before = a.fetches.length;
+  assert.ok(a.more(), 'the button is there during the refresh');
+  assert.match(status(a), /Loading more/, 'the tap shows at once');
+  a.w.dispatchEvent(new a.w.Event('scroll'));  // scrolling must not put the refresh back in front
+  await until(() => a.ids().length > 120);
+  assert.deepEqual(a.ids(), L.slice(0, 132));
+  assert.equal(a.fetches[a.fetches.length - 1], 120);
+  assert.ok(a.fetches.length - before <= 2, 'at most the page already being read came first');
+  assert.ok(await until(() => stale(a) === 0), 'the refresh finishes afterwards');
+  assert.equal(a.ids().length, 132, 'and loads nothing else');
+  a.close();
+});
+
+test('scrolling between a tap and its request does not lose the tap', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seed(store, L.slice(0, 120), { items: L.slice(0, 120).map(expired), tailReq: { off: 120, tail: 1 } });
+  const a = await run(REPO, { list: () => L, store, sentinelNear: true, freshThumbs: fresh, gap: 100 });
+  await until(() => a.fetches.length >= 2);
+  await sleep(20);  // between two pages of the refresh
+  a.more();
+  for (let k = 0; k < 10; k++) { a.w.dispatchEvent(new a.w.Event('scroll')); await sleep(5); }
+  await until(() => a.fetches.length >= 3);
+  assert.equal(a.fetches[2], 120, 'the tap is next, not the refresh');
+  assert.ok(await until(() => a.ids().length === 132));
+  a.close();
+});
+
+test('Instagram refuses the saved place: one tap walks down to older likes, showing how far', { skip }, async () => {
+  const L = makeIds('old', 200);
+  const store = {}; seed(store, L.slice(0, 100), { tailReq: { off: 100, tail: 1 } });
+  const a = await run(REPO, { list: () => L, store, sentinelNear: true, tailFail: refused });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  assert.ok(a.more());
+  assert.ok(await until(() => /Finding your place: \d+ of 100 likes/.test(status(a))));
+  assert.equal(a.text(), '', 'not shown as a check for new likes');
+  assert.ok(await until(() => a.ids().length > 100), 'one tap gets there');
+  assert.deepEqual(a.ids(), L.slice(0, 108));
+  await sleep(100);
+  const n = a.fetches.length;
+  assert.ok(a.more());
+  await until(() => a.ids().length > 108);
+  assert.equal(a.fetches.length, n + 1, 'the next tap reads one page again');
+  a.close();
+});
+
+test('Stop pauses the walk; the next tap carries on from there', { skip }, async () => {
+  const L = makeIds('old', 300);
+  const store = {}; seed(store, L.slice(0, 120), { tailReq: { off: 120, tail: 1 } });
+  const a = await run(REPO, { list: () => L, store, sentinelNear: true, tailFail: refused });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  a.more();
+  await until(() => /Finding your place: (2|3)\d of/.test(status(a)));
+  a.w.document.querySelector('#status .link-btn').click();
+  await sleep(150);
+  const n = a.fetches.length, at = a.fetches[n - 1];
+  await sleep(150);
+  assert.equal(a.fetches.length, n, 'nothing read after Stop');
+  assert.equal(a.ids().length, 120);
+  assert.ok(a.more());
+  assert.ok(await until(() => a.ids().length > 120));
+  assert.equal(a.fetches[n], at + 12, 'carried on, not started again');
+  a.close();
+});
+
+test('a lost connection keeps the saved place, and Retry finishes the tap', { skip }, async () => {
+  const L = makeIds('old', 300);
+  const store = {}; seed(store, L.slice(0, 120), { tailReq: { off: 120, tail: 1 } });
+  let down = true;
+  const a = await run(REPO, { list: () => L, store, sentinelNear: true, tailFail: () => down && new Error('no connection') });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  a.more();
+  assert.ok(await until(() => a.w.document.querySelector('#status .link-btn')));
+  assert.match(status(a), /no connection/);
+  down = false;
+  assert.ok(a.retry());
+  assert.ok(await until(() => a.ids().length === 132));
+  assert.deepEqual(a.fetches, [0, 120, 120], 'straight back to the saved place');
   a.close();
 });

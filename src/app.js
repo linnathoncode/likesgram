@@ -187,23 +187,58 @@
   // "Load more" (under the grid, on the viewer's last post, or in its sidebar). Posts already in
   // the cache come PAGE_MORE at a time; past the cache, each tap reads one page of likes from
   // Instagram (about 12; Instagram picks the size). Nothing loads by itself as you scroll.
+  //
+  // A tap goes ahead of refreshing thumbnails: it waits only for the page being read right now
+  // (or for a running check for new likes, which has to finish first), and no thumbnails are
+  // refreshed until it's done. It used to be dropped if anything was loading.
   var TAP_PAGES = 3;  // a tap that shows nothing new (say, no reels on that page) reads up to this many
-  var tapLeft = 0, tapFrom = 0;
+  var tap = null;     // { from, pages } while a tap is waiting for or reading pages
+  var retryTap = false;  // a tap's page failed: Retry taps again
   function morePage() {
     if (hasUnrendered()) { showMore(); return; }
-    if (loading || !canShowMore()) return;
+    if (tap || !canShowMore()) return;
     renderLimit = Math.max(renderLimit, view.length + PAGE_MORE);
-    tapLeft = TAP_PAGES - 1;
-    tapFrom = view.length;
-    loadMore(true, 'end');
+    tap = { from: view.length, pages: 0 };
+    retryTap = false;
+    $('refresh').disabled = true;
+    if (!loading && !checkRun) loadMore(true, 'end');
+    renderStatus();
+    updateCount();
   }
 
-  // A tap's page came in: if it showed nothing new on this tab, read the next one (up to TAP_PAGES).
-  function afterTap() {
-    if (tapLeft <= 0) return;
-    if (view.length > tapFrom || hasUnrendered() || !canShowMore()) { tapLeft = 0; return; }
-    tapLeft--;
+  // How far the walk is through posts already listed, when a tap has to get past them before it
+  // can reach older likes (Instagram no longer took the saved place, so there's no way straight
+  // there). Null when the next page is new.
+  function catchingUp() {
+    if (!tap || checkRun || !items.length) return null;
+    var g = gapAt(), end = g >= 0 ? g : items.length;
+    if (jobFor(gapId ? 'gap' : 'end') !== 'walk' || walkPos >= end) return null;
+    return { at: walkPos, of: end };
+  }
+
+  // A page came in while a tap was waiting: read the tap's next page, or finish. Pages of posts
+  // already listed don't count towards TAP_PAGES. Returns whether another page is on its way.
+  function continueTap(wasTaps) {
+    if (!tap) return false;
+    if (view.length > tap.from || hasUnrendered() || !canShowMore()) { endTap(); return false; }
+    if (wasTaps && !catchingUp() && ++tap.pages >= TAP_PAGES) { endTap(); return false; }
     loadMore(true, 'end');
+    renderStatus();
+    updateCount();
+    return true;
+  }
+
+  function endTap() {
+    tap = null;
+    if (!loading) $('refresh').disabled = false;
+    renderStatus();
+    updateCount();
+  }
+
+  // Stop, while catching up. The walk keeps its place, so the next tap carries on from there.
+  function stopTap() {
+    if (!loading && !checkRun) clearTimeout(loadTimer);
+    endTap();
   }
 
   // There's more to show after the last post: in the cache, or still on Instagram.
@@ -434,10 +469,11 @@
   // "Load more" under the thumbnails (see morePage); gone once everything's loaded.
   function renderSideMore() {
     var b = $('side-more');
-    var growing = loading && !checking;
+    var growing = !!tap || (loading && !checking);
+    var c = catchingUp();
     b.hidden = !growing && !canShowMore();
-    b.disabled = loading;
-    b.textContent = growing ? 'Loading…' : 'Load more';
+    b.disabled = growing && !c;
+    b.textContent = c ? 'Stop (' + c.at.toLocaleString() + ' of ' + c.of.toLocaleString() + ')' : growing ? 'Loading…' : 'Load more';
   }
 
   // ---------- viewer slides: the real post page in a frame ----------
@@ -1004,7 +1040,8 @@
     var gen = listGen;
     var req = job === 'tail' ? tailReq : walkReq;
     // Growing the list shows the loading signal; checking posts already shown happens quietly.
-    var quiet = reason !== 'gap' && !(job === 'tail' || atWalkEnd());
+    var forTap = !!tap && reason !== 'top' && reason !== 'stale';
+    var quiet = !forTap && reason !== 'gap' && !(job === 'tail' || atWalkEnd());
     loading = true;
     checking = quiet;
     checkingWhat = reason;
@@ -1027,8 +1064,10 @@
       saveCacheSoon();
     }, function (err) {
       if (gen !== listGen) return;
-      if (job === 'tail' && !(err && err.login)) {
+      if (job === 'tail' && err && err.refused) {
         // The cursor saved on an earlier visit no longer works: walk down to the end instead.
+        // Only when Instagram turned it down: a lost connection says nothing about the cursor,
+        // and walking a long list again takes minutes.
         console.warn('Likesgram: the saved place in your likes no longer works; walking the list instead.', err);
         tailReq = null;
         setState(more ? 'idle' : 'end');
@@ -1067,16 +1106,20 @@
       var run = checkRun;
       checkRun = null;
       checking = false;
-      $('refresh').disabled = false;
+      $('refresh').disabled = !!tap;
       if (run) showItems(run.before);
       updateCount();
       renderStatus();  // the load is over: "Load more" can show again
-      if (failed) return;
+      if (failed) {
+        retryTap = !!tap;
+        if (tap) endTap();
+        return;
+      }
       if (!walkFoundOld && !atWalkEnd() && !gapId) { loadMore(false, 'top'); return; }
       if (reason === 'top' && newOnTop > 0) { noticeUntil = Date.now() + NOTICE_MS; renderChecking(); }
+      if (continueTap(forTap)) return;
       if (viewerOpen) growViewer();
       else checkSentinel();
-      afterTap();
     });
   }
 
@@ -1152,7 +1195,7 @@
 
   // Walks on when posts near the screen have expired thumbnail links the walk hasn't refreshed yet.
   function checkStale() {
-    if (viewerOpen || loading || walkStuck || atWalkEnd() || !tiles.length) return;
+    if (viewerOpen || loading || tap || walkStuck || atWalkEnd() || !tiles.length) return;
     if (state === 'login' || state === 'error') return;
     var last = Math.min(tiles.length - 1, firstTileBelow(innerHeight + PRELOAD_PX));
     var upto = indexOfItem(view[last]);
@@ -1182,8 +1225,8 @@
 
     var atEnd = viewerOpen && current >= 0 && current >= view.length - 1;
     var inViewer = viewerOpen && (state === 'login' || state === 'error' ||
-      (state === 'loading' && current >= view.length - 2) ||
-      (atEnd && !loading && (state === 'idle' || state === 'end') && canShowMore()));
+      ((state === 'loading' || tap) && current >= view.length - 2) ||
+      (atEnd && (!loading || checking) && (state === 'idle' || state === 'end') && canShowMore()));
     vstatus.textContent = '';
     vstatus.hidden = !inViewer;
     if (inViewer) vstatus.appendChild(statusContent(true));
@@ -1192,14 +1235,29 @@
   function retryButton() {
     var b = el('button', 'link-btn', 'Retry');
     b.type = 'button';
-    b.addEventListener('click', function () { loadMore(true); });
+    b.addEventListener('click', function () { if (retryTap && canShowMore()) morePage(); else loadMore(true); });
     return b;
   }
 
   function statusContent(inViewer) {
     var box = el('div', 'status-box');
     var actions = el('div', 'status-actions');
-    if ((state === 'idle' || state === 'end') && !loading && canShowMore()) {
+    if (tap && state !== 'login' && state !== 'error') {
+      var c = catchingUp();
+      box.appendChild(el('div', 'spinner'));
+      box.appendChild(el('p', null, c
+        ? 'Finding your place: ' + c.at.toLocaleString() + ' of ' + c.of.toLocaleString() + ' likes'
+        : 'Loading more…'));
+      if (c) {
+        var stop = el('button', 'link-btn', 'Stop');
+        stop.type = 'button';
+        stop.addEventListener('click', stopTap);
+        box.appendChild(stop);
+      }
+      return box;
+    }
+    // Refreshing thumbnails or checking for new likes doesn't take the button away.
+    if ((state === 'idle' || state === 'end') && (!loading || checking) && canShowMore()) {
       var b = el('button', 'button', 'Load more');
       b.type = 'button';
       b.id = inViewer ? 'viewer-more' : 'show-more';
@@ -1252,6 +1310,7 @@
   document.querySelectorAll('.tab').forEach(function (b) {
     b.addEventListener('click', function () {
       if (b.dataset.tab === tab) return;
+      if (tap) stopTap();
       setTab(b.dataset.tab);
       rebuild(true);
       renderStatus();
@@ -1274,7 +1333,7 @@
     unavailable.clear();
     walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false; tailReq = null;
     more = true; fetchedAt = 0; checkedAt = 0; pendingRebuild = false;
-    checkRun = null; gapId = null;
+    checkRun = null; gapId = null; tap = null; retryTap = false;
     rebuild(true);
     window.scrollTo(0, 0);
     setState('idle');
@@ -1283,7 +1342,7 @@
   // ↻: check Instagram again from the top, over the grid that's already shown (new likes go on
   // top, unliked ones drop out). With nothing loaded yet, it just loads.
   $('refresh').addEventListener('click', function () {
-    if (loading || checkRun) return;
+    if (loading || checkRun || tap) return;
     walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false;
     if (!items.length) more = true;
     loadMore(true, items.length ? 'top' : 'end');
@@ -1309,7 +1368,7 @@
   $('side-btn').appendChild(icon('grid'));
   $('side-btn').addEventListener('click', function () { setSide(!sideOpen); });
   $('side-more').addEventListener('click', function () {
-    morePage();
+    if (catchingUp()) stopTap(); else morePage();
   });
   var sideSaved = null;
   try { sideSaved = localStorage.getItem(SIDE_KEY); } catch (e) { /* default: closed */ }

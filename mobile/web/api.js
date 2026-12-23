@@ -90,12 +90,13 @@
 
   // Unchanged from src/api.js from here on.
   async function likedPage(next, range) {
-    var page = null, problem = null;
+    var page = null, problem = null, status = 0;
     for (var attempt = 0; attempt < 2 && !page; attempt++) {
       var r = await ask(next, attempt > 0, next ? null : range);
       if (r.login || /\/accounts\/login/.test(r.url || '')) throw loginError();
       if (r.error) throw new Error(r.error);
       if (r.status === 429) throw new Error('Instagram asked Likesgram to slow down. Wait a few minutes, then retry.');
+      status = r.status;
       var parsed = F.parseLikesAnswer(r.body);
       if (parsed.login) throw loginError();
       if (parsed.error) {
@@ -105,7 +106,11 @@
       }
       page = parsed;
     }
-    if (!page) throw new Error(problem);
+    if (!page) {
+      var err = new Error(problem);
+      err.refused = !(status >= 500);  // Instagram turned the request down, rather than being unwell
+      throw err;
+    }
     if (!next && !range && !page.items.length && !page.next) {
       console.warn('Likesgram: no liked posts found in the first answer', page);
       throw new Error('Instagram’s Likes screen answered, but Likesgram found no posts in it. Its format may have changed.');
