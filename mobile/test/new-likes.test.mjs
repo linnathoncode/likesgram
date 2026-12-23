@@ -23,7 +23,7 @@ const PAGE = 12;
 function makeIds(prefix, n) { return Array.from({ length: n }, (_, i) => prefix + i); }
 const item = (id) => ({ id, url: 'https://www.instagram.com/p/' + id + '/', kind: 'reel', thumb: 'https://x/' + id + '.jpg', user: { name: 'u' } });
 
-async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, badCursor = null, log = false }) {
+async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, badCursor = null, ahead = false, log = false }) {
   const vc = new VirtualConsole();
   if (log) vc.sendTo(console, { omitJSDOMErrors: true });
   vc.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) console.error('jsdomError', e.message); });
@@ -62,6 +62,8 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, tail
   };
   let app = readFileSync(join(repo, 'src/app.js'), 'utf8')
     .replace('var LOAD_GAP_MS = 1500;', 'var LOAD_GAP_MS = ' + gap + ';')
+    .replace('var AHEAD_TILES = 60;', 'var AHEAD_TILES = ' + (ahead ? 60 : -1e9) + ';')
+    .replace('var QUICK_GAP_MS = 300;', 'var QUICK_GAP_MS = ' + Math.min(gap, 20) + ';')
     .replace('var CHECKING_MIN_MS = 1000;', 'var CHECKING_MIN_MS = 10;')
     .replace('var NOTICE_MS = 5000;', 'var NOTICE_MS = 40;');
   for (const f of ['src/dates.js', 'src/cache.js']) w.eval(readFileSync(join(repo, f), 'utf8'));
@@ -542,5 +544,63 @@ test('blank thumbnails scrolled away between pages: the spinner goes', { skip },
   assert.ok(await until(() => a.text() === '', 1000));
   assert.equal(a.fetches.length, 2, 'and nothing more is read');
   assert.equal(a.w.document.getElementById('refresh').disabled, false);
+  a.close();
+});
+
+test('near the end of the grid, the next batch gets its thumbnails before the tap, without a spinner', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 300), 120, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, ahead: true });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  const before = a.shows;
+  assert.ok(await until(() => a.fetches.length === 6));
+  await sleep(150);
+  assert.deepEqual(a.fetches, [0, 120, 132, 144, 156, 168], 'the next 60 only');
+  assert.equal(a.shows, before, 'no spinner');
+  assert.equal(a.ids().length, 120, 'nothing shown early');
+  a.more();
+  assert.equal(a.ids().length, 180);
+  assert.equal(stale(a), 0, 'no blank thumbnails after the tap');
+  a.close();
+});
+
+test('a tap in the middle of reading ahead: the screen comes first, quickly, without a scroll', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 300), 120, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, ahead: true, gap: 300 });
+  await until(() => a.fetches.length === 2);
+  const t = Date.now();
+  a.more();
+  assert.ok(stale(a) > 0);
+  assert.ok(await until(() => stale(a) === 0));
+  assert.ok(Date.now() - t < 900, 'took ' + (Date.now() - t) + ' ms, four pages at the slow pace take 1200');
+  assert.deepEqual(a.fetches.slice(0, 6), [0, 120, 132, 144, 156, 168]);
+  a.close();
+});
+
+test('reading ahead fails: no error shown, and it does not keep trying', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 300), 120, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, ahead: true, failOn: (n) => n === 2 });
+  await until(() => a.fetches.length === 2);
+  await sleep(150);
+  assert.equal(a.fetches.length, 2);
+  assert.equal(a.w.document.querySelector('#status .link-btn'), null);
+  a.more();
+  assert.ok(await until(() => stale(a) === 0), 'the tap still refreshes them');
+  a.close();
+});
+
+test('the refresh button works while reading ahead', { skip }, async () => {
+  let L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 300), 120, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, ahead: true, gap: 60 });
+  await until(() => a.fetches.length === 2);
+  L = makeIds('new', 3).concat(L);
+  await sleep(61);  // a page is being read, or about to be
+  a.click('refresh');
+  assert.ok(await until(() => a.text() === '3 new likes'));
+  assert.deepEqual(a.ids().slice(0, 4), ['new0', 'new1', 'new2', 'old0']);
+  assert.ok(await until(() => !a.w.document.getElementById('refresh').disabled));
   a.close();
 });

@@ -17,6 +17,9 @@
   // Tuning. Like-list pages are fetched only as you near the end of what's loaded, with a gap
   // between requests. Post pages are heavy, so only the current one and its neighbours are kept.
   var LOAD_GAP_MS = 1500;
+  var QUICK_GAP_MS = 300;                 // after "Load more", the first pages of thumbnails come this close together
+  var QUICK_PAGES = 4;                    // ...this many of them: enough for the screen, then LOAD_GAP_MS again
+  var AHEAD_TILES = 60;                   // this close to the end of the grid, the next batch's thumbnails are refreshed
   var PRELOAD_PX = 1500;                  // refresh expired thumbnails this far below the screen
   var FRAME_AHEAD = 2, FRAME_BEHIND = 1;  // post pages preloaded around the current one (ahead = the way you're scrolling)
   var KEEP_AHEAD = 3, KEEP_BEHIND = 1;    // further than this, post pages are unloaded
@@ -67,6 +70,9 @@
   // Refreshing thumbnails is one run too: a batch takes several pages, with a pause before each, and
   // the spinner stays up (and the refresh button dimmed) through the pauses instead of blinking.
   var refreshRun = false;
+  var quickLeft = 0;          // pages of thumbnails still to be read at QUICK_GAP_MS
+  var aheadOff = false;       // refreshing ahead failed: leave it until the page is opened again
+  var checkWanted = false;    // the refresh button was pressed during a page read ahead: check next
   var newOnTop = 0;           // new likes the current check from the top has found so far
   var newOnTopMore = false;   // ...and it stopped before reading them all
   // A check from the top is one run of pages: the spinner stays up and the grid is redrawn once,
@@ -185,6 +191,8 @@
     var rest = unrendered;
     unrendered = [];
     addToView(rest);
+    quickLeft = QUICK_PAGES;
+    checkStale();
   }
 
   // "Load more" (under the grid, on the viewer's last post, or in its sidebar). Posts already in
@@ -444,7 +452,7 @@
     var box = $('checking');
     clearTimeout(checkingTimer);
     var showFor = 0;
-    if ((checking || refreshRun) && items.length > 0) {
+    if (((checking && checkingWhat !== 'ahead') || refreshRun) && items.length > 0) {
       setChecking(true, refreshRun || checkingWhat === 'stale' ? 'Refreshing thumbnails…' : 'Checking for new likes…');
       return;
     }
@@ -1039,27 +1047,29 @@
       endRefreshRun();  // the blank thumbnails were scrolled away during the pause
       return;
     }
-    var wait = lastLoad + LOAD_GAP_MS - Date.now();
+    var plan = job === 'refresh' ? refreshPlan() : null;
+    var quick = !!plan && !plan.ahead && quickLeft > 0;
+    var wait = lastLoad + (quick ? QUICK_GAP_MS : LOAD_GAP_MS) - Date.now();
     if (wait > 0) {
       clearTimeout(loadTimer);
       loadTimer = setTimeout(function () { loadMore(force, reason); }, wait);
       return;
     }
     var gen = listGen;
-    var plan = job === 'refresh' ? refreshPlan() : null;
+    if (quick) quickLeft--;
     var req = plan ? plan.req : job === 'tail' ? tailReq : walkReq;
     // Growing the list shows the loading signal; checking posts already shown happens quietly.
     var forTap = !!tap && reason !== 'top' && reason !== 'stale';
     var quiet = !forTap && reason !== 'gap' && !(job === 'tail' || atWalkEnd());
     loading = true;
     checking = quiet;
-    checkingWhat = reason;
-    refreshRun = !!plan;
+    checkingWhat = plan && plan.ahead ? 'ahead' : reason;
+    refreshRun = !!plan && !plan.ahead;
     if (reason === 'top' && !req) { newOnTop = 0; newOnTopMore = false; noticeUntil = 0; }
     // A check from the top (or a retry of one) starts: one run until it meets the saved list or
     // reads MAX_CHECK_PAGES. A list growing from empty isn't a check: it shows each page as it comes.
     if (reason === 'top' && quiet && !checkRun) checkRun = { pages: 0, before: shown().map(idOf) };
-    $('refresh').disabled = true;
+    $('refresh').disabled = checkingWhat !== 'ahead';
     if (quiet) updateCount(); else setState('loading');
     API.likedPage(req, req ? null : Dates.toRange(dateFilter)).then(function (page) {
       if (gen !== listGen) return;
@@ -1086,6 +1096,12 @@
       if (plan && plan.pos > walkPos && err && err.refused) {
         console.warn('Likesgram: a saved place for thumbnails no longer works; using an earlier one.', err);
         delete items[plan.pos].cur;
+        return;
+      }
+      if (plan && plan.ahead) {
+        // Nobody is waiting for these. If it matters, the next tap or scroll runs into it and says so.
+        console.warn('Likesgram: could not refresh the next thumbnails ahead of time.', err);
+        aheadOff = true;
         return;
       }
       console.error(err);
@@ -1121,11 +1137,12 @@
       var run = checkRun;
       checkRun = null;
       checking = false;
-      refreshRun = !!plan && !failed && !tap && !viewerOpen && !!refreshPlan();
+      refreshRun = !!plan && !failed && !tap && !viewerOpen && !!screenPlan();
       $('refresh').disabled = !!tap || refreshRun;
       if (run) showItems(run.before);
       updateCount();
       renderStatus();  // the load is over: "Load more" can show again
+      if (checkWanted) { checkWanted = false; if (!failed && !tap) { checkNow(); return; } }
       if (failed) {
         retryTap = !!tap;
         if (tap) endTap();
@@ -1233,7 +1250,7 @@
   // The page to read for the first expired thumbnail on or near the screen: { target, pos, req },
   // where pos is where the page starts in items. Null if there's nothing to refresh. Posts the
   // walk has passed are fresh already.
-  function refreshPlan() {
+  function screenPlan() {
     if (!tiles.length || atWalkEnd() || !walkReq) return null;
     var now = Date.now(), target = -1;
     var last = Math.min(tiles.length - 1, firstTileBelow(innerHeight + PRELOAD_PX));
@@ -1242,7 +1259,32 @@
       var at = indexOfItem(view[i]);
       if (at >= walkPos) { target = at; break; }
     }
-    if (target < 0) return null;
+    return target < 0 ? null : planFor(target);
+  }
+
+  // The same for the posts the next "Load more" will show, once the end of the grid is near, so
+  // they have their thumbnails by the time you tap. Done without a spinner, after the screen's own.
+  function aheadPlan() {
+    if (aheadOff || !tiles.length || atWalkEnd() || !walkReq) return null;
+    if (firstTileBelow(innerHeight + PRELOAD_PX) < tiles.length - AHEAD_TILES) return null;
+    var now = Date.now();
+    for (var i = 0, n = 0; i < unrendered.length && n < PAGE_MORE; i++) {
+      var it = unrendered[i];
+      if (!matches(it)) continue;
+      n++;
+      if (!Cache.isStale(it, now) || noFresh.has(it.id)) continue;
+      var at = indexOfItem(it);
+      if (at < walkPos) continue;
+      var plan = planFor(at);
+      plan.ahead = true;
+      return plan;
+    }
+    return null;
+  }
+
+  function refreshPlan() { return screenPlan() || aheadPlan(); }
+
+  function planFor(target) {
     for (var k = target; k > walkPos && template; k--) {
       if (items[k].cur) return { target: target, pos: k, req: Object.assign({}, template, { cursor: items[k].cur }) };
     }
@@ -1403,6 +1445,7 @@
     loading = false;
     checking = false;
     refreshRun = false;
+    checkWanted = false; quickLeft = 0;
     $('refresh').disabled = false;
     items = [];
     seen = new Set();
@@ -1419,11 +1462,21 @@
   // ↻: check Instagram again from the top, over the grid that's already shown (new likes go on
   // top, unliked ones drop out). With nothing loaded yet, it just loads.
   $('refresh').addEventListener('click', function () {
+    if (loading && checkingWhat === 'ahead' && !tap) {
+      checkWanted = true;
+      $('refresh').disabled = true;
+      return;
+    }
     if (loading || checkRun || tap) return;
+    checkNow();
+  });
+
+  // Checks for new likes from the top.
+  function checkNow() {
     walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false;
     if (!items.length) more = true;
     loadMore(true, items.length ? 'top' : 'end');
-  });
+  }
 
   $('checking').addEventListener('click', function () {
     if (!$('checking').classList.contains('notice')) return;
