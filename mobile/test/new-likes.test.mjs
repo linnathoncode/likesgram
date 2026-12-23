@@ -503,3 +503,44 @@ test('thumbnails Instagram has no working link for are asked for once, not over 
   assert.equal(a.fetches.length, n, 'then it stops');
   a.close();
 });
+
+// The pause between pages (gap) is longer here than the spinner's shortest time, as in the app.
+test('a batch with blank thumbnails: one animation for all its pages, filling in page by page', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 180), 120, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, gap: 80 });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(100);
+  const before = a.shows, button = a.w.document.getElementById('refresh');
+  a.more(); a.w.dispatchEvent(new a.w.Event('scroll'));
+  assert.equal(stale(a), 60);
+  await until(() => stale(a) < 60);
+  assert.equal(stale(a), 48, 'the first page shows without waiting for the rest');
+  let enabled = 0;
+  await until(() => { if (stale(a) && !button.disabled) enabled++; return stale(a) === 0; });
+  await until(() => a.text() === '');
+  assert.equal(a.fetches.length, 6, 'five pages of thumbnails');
+  assert.equal(a.shows - before, 1, 'spinner appeared ' + (a.shows - before) + ' times');
+  assert.equal(enabled, 0, 'the refresh button does not blink');
+  assert.equal(button.disabled, false, 'and is back afterwards');
+  a.close();
+});
+
+test('blank thumbnails scrolled away between pages: the spinner goes', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 180), 120, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, gap: 80 });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(100);
+  a.more(); a.w.dispatchEvent(new a.w.Event('scroll'));
+  await until(() => stale(a) === 48);
+  await sleep(20);
+  assert.match(a.text(), /Refreshing/, 'still up during the pause');
+  // Every tile is now far above the screen.
+  a.w.Element.prototype.getBoundingClientRect = () => ({ top: -1e6, bottom: -1e6 });
+  a.w.document.querySelectorAll('#grid .tile').forEach((t, k) => { if (k >= 120) t._item.thumb = fresh(t._item.id).thumb; });
+  assert.ok(await until(() => a.text() === '', 1000));
+  assert.equal(a.fetches.length, 2, 'and nothing more is read');
+  assert.equal(a.w.document.getElementById('refresh').disabled, false);
+  a.close();
+});

@@ -64,6 +64,9 @@
   var listGen = 0;            // bumped when the list is emptied, so answers for the old list are dropped
   var checking = false, pendingRebuild = false;
   var checkingWhat = '';      // why a quiet walk is running: 'top' (new likes) or 'stale' (thumbnails)
+  // Refreshing thumbnails is one run too: a batch takes several pages, with a pause before each, and
+  // the spinner stays up (and the refresh button dimmed) through the pauses instead of blinking.
+  var refreshRun = false;
   var newOnTop = 0;           // new likes the current check from the top has found so far
   var newOnTopMore = false;   // ...and it stopped before reading them all
   // A check from the top is one run of pages: the spinner stays up and the grid is redrawn once,
@@ -200,6 +203,7 @@
     renderLimit = Math.max(renderLimit, view.length + PAGE_MORE);
     tap = { from: view.length, pages: 0 };
     retryTap = false;
+    refreshRun = false;
     $('refresh').disabled = true;
     if (!loading && !checkRun) loadMore(true, 'end');
     renderStatus();
@@ -440,8 +444,8 @@
     var box = $('checking');
     clearTimeout(checkingTimer);
     var showFor = 0;
-    if (checking && items.length > 0) {
-      setChecking(true, checkingWhat === 'stale' ? 'Refreshing thumbnails…' : 'Checking for new likes…');
+    if ((checking || refreshRun) && items.length > 0) {
+      setChecking(true, refreshRun || checkingWhat === 'stale' ? 'Refreshing thumbnails…' : 'Checking for new likes…');
       return;
     }
     var left = checkingShownAt + CHECKING_MIN_MS - Date.now();
@@ -1030,8 +1034,11 @@
     if (checkRun) reason = 'top';
     else if (gapId && reason === 'end') reason = 'gap';
     var job = jobFor(reason);
-    if (loading || !job) return;
-    if (!force && (state === 'login' || state === 'error')) return;
+    if (loading) return;
+    if (!job || (!force && (state === 'login' || state === 'error'))) {
+      endRefreshRun();  // the blank thumbnails were scrolled away during the pause
+      return;
+    }
     var wait = lastLoad + LOAD_GAP_MS - Date.now();
     if (wait > 0) {
       clearTimeout(loadTimer);
@@ -1047,6 +1054,7 @@
     loading = true;
     checking = quiet;
     checkingWhat = reason;
+    refreshRun = !!plan;
     if (reason === 'top' && !req) { newOnTop = 0; newOnTopMore = false; noticeUntil = 0; }
     // A check from the top (or a retry of one) starts: one run until it meets the saved list or
     // reads MAX_CHECK_PAGES. A list growing from empty isn't a check: it shows each page as it comes.
@@ -1113,7 +1121,8 @@
       var run = checkRun;
       checkRun = null;
       checking = false;
-      $('refresh').disabled = !!tap;
+      refreshRun = !!plan && !failed && !tap && !viewerOpen && !!refreshPlan();
+      $('refresh').disabled = !!tap || refreshRun;
       if (run) showItems(run.before);
       updateCount();
       renderStatus();  // the load is over: "Load more" can show again
@@ -1258,6 +1267,14 @@
     closeGapIfPassed();
   }
 
+  // Nothing left to refresh while waiting for the next page: the spinner goes.
+  function endRefreshRun() {
+    if (!refreshRun) return;
+    refreshRun = false;
+    $('refresh').disabled = loading || !!tap;
+    renderChecking();
+  }
+
   function checkStale() {
     if (viewerOpen || loading || tap || checkRun) return;
     if (state === 'login' || state === 'error') return;
@@ -1385,6 +1402,7 @@
     clearTimeout(cacheTimer);
     loading = false;
     checking = false;
+    refreshRun = false;
     $('refresh').disabled = false;
     items = [];
     seen = new Set();
