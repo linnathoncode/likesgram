@@ -23,7 +23,7 @@ const PAGE = 12;
 function makeIds(prefix, n) { return Array.from({ length: n }, (_, i) => prefix + i); }
 const item = (id) => ({ id, url: 'https://www.instagram.com/p/' + id + '/', kind: 'reel', thumb: 'https://x/' + id + '.jpg', user: { name: 'u' } });
 
-async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, log = false }) {
+async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, badCursor = null, log = false }) {
   const vc = new VirtualConsole();
   if (log) vc.sendTo(console, { omitJSDOMErrors: true });
   vc.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) console.error('jsdomError', e.message); });
@@ -50,13 +50,14 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, tail
     likedPage: (next) => new Promise((res, rej) => setTimeout(() => {
       if (closed) return; // the window is gone: never answer
       calls++;
-      const off = next ? next.off : 0;
+      const off = next ? (next.cursor ? Number(next.cursor) : next.off) : 0;
       fetches.push(off);
       if (tailFail && next && next.tail && tailFail(calls)) { rej(tailFail(calls)); return; }
+      if (badCursor && next && badCursor(off)) { rej(Object.assign(new Error('fake refusal'), { refused: true })); return; }
       if (failOn && failOn(calls)) { rej(new Error('fake failure')); return; }
       const ids = list().slice(off, off + PAGE);
       const more = off + PAGE < list().length;
-      res({ items: ids.map(freshThumbs || item), next: more ? { off: off + PAGE } : null, more });
+      res({ items: ids.map(freshThumbs || item), next: more ? { off: off + PAGE, cursor: String(off + PAGE) } : null, more });
     }, 5))
   };
   let app = readFileSync(join(repo, 'src/app.js'), 'utf8')
@@ -410,5 +411,95 @@ test('a lost connection keeps the saved place, and Retry finishes the tap', { sk
   assert.ok(a.retry());
   assert.ok(await until(() => a.ids().length === 132));
   assert.deepEqual(a.fetches, [0, 120, 120], 'straight back to the saved place');
+  a.close();
+});
+
+// Saved likes: the first `ok` still have working thumbnails, the rest expired. With cursors, every
+// 12th post has its page's one, as a list read by this version has.
+const seedStale = (store, L, ok, cursors) => seed(store, L, {
+  items: L.map((id, k) => ({ ...(k < ok ? fresh : expired)(id), ...(cursors && k && k % 12 === 0 ? { cur: String(k) } : {}) })),
+  tailReq: { off: L.length, cursor: String(L.length) }
+});
+
+test('expired thumbnails far down are read directly, not by walking from the top', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 180), 161, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(100);
+  assert.deepEqual(a.fetches, [0], 'nothing to refresh on the first page');
+  a.more();
+  assert.equal(stale(a), 19);
+  a.w.dispatchEvent(new a.w.Event('scroll'));
+  assert.ok(await until(() => stale(a) === 0));
+  await sleep(150);
+  assert.deepEqual(a.fetches, [0, 156, 168], 'only the pages with blank thumbnails, then it stops');
+  assert.deepEqual(a.ids(), L.slice(0, 180));
+  a.close();
+});
+
+test('a list saved without cursors is walked once; the next visit goes straight there', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 180), 161, false);
+  let a = await run(REPO, { list: () => L, store, freshThumbs: fresh });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(50);
+  a.more(); a.w.dispatchEvent(new a.w.Event('scroll'));
+  assert.ok(await until(() => stale(a) === 0));
+  await sleep(50); a.hide(); await sleep(50); a.close();
+  const saved = JSON.parse(store['likesgram:likes:v1:42']);
+  assert.equal(saved.items[168].cur, '168');
+  // Days later the links have expired again.
+  saved.items.forEach((it, k) => { if (k >= 161) it.thumb = expired(it.id).thumb; });
+  store['likesgram:likes:v1:42'] = JSON.stringify(saved);
+  a = await run(REPO, { list: () => L, store, freshThumbs: fresh });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(50);
+  a.more(); a.w.dispatchEvent(new a.w.Event('scroll'));
+  assert.ok(await until(() => stale(a) === 0));
+  assert.deepEqual(a.fetches, [0, 156, 168]);
+  a.close();
+});
+
+test('new likes and unlikes since: cursors still find the right posts, and unliked ones go', { skip }, async () => {
+  const old = makeIds('old', 180);
+  const store = {}; seedStale(store, old, 120, true);
+  // The saved cursors are 10 posts off now. Instagram's point at a post, so this is harsher.
+  const L = makeIds('new', 12).concat(old.filter((id) => id !== 'old130' && id !== 'old171'));
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh });
+  await until(() => /12 new likes/.test(a.text()));
+  await until(() => a.text() === '');
+  while (a.more() && a.ids().length < 180) await sleep(20);
+  a.w.dispatchEvent(new a.w.Event('scroll'));
+  assert.ok(await until(() => stale(a) === 0));
+  assert.deepEqual(a.ids().filter((id) => !L.includes(id)), [], 'unliked posts are gone');
+  assert.deepEqual(a.ids(), L.slice(0, a.ids().length), 'order kept, none missing or twice');
+  a.close();
+});
+
+test('a cursor Instagram refuses: an earlier one is used', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 180), 161, true);
+  let refusals = 0;
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, badCursor: (off) => off === 156 && !refusals++ });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  await sleep(50);
+  a.more(); a.w.dispatchEvent(new a.w.Event('scroll'));
+  assert.ok(await until(() => stale(a) === 0));
+  assert.deepEqual(a.fetches, [0, 156, 144, 156, 168]);
+  assert.equal(a.w.document.querySelector('#status .link-btn'), null, 'no error shown');
+  a.close();
+});
+
+test('thumbnails Instagram has no working link for are asked for once, not over and over', { skip }, async () => {
+  const L = makeIds('old', 400);
+  const store = {}; seedStale(store, L.slice(0, 120), 108, true);
+  const a = await run(REPO, { list: () => L, store, freshThumbs: (id) => (Number(id.slice(3)) >= 108 ? expired : fresh)(id) });
+  await until(() => a.fetches.length >= 2);
+  await sleep(300);
+  const n = a.fetches.length;
+  assert.deepEqual(a.fetches, [0, 108], 'the page is read once');
+  await sleep(300);
+  assert.equal(a.fetches.length, n, 'then it stops');
   a.close();
 });

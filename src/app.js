@@ -979,10 +979,11 @@
   // request for the next. Likesgram walks it that way and merges each page into the list it
   // already has (cache.js), so a saved list is brought up to date in place: new likes go on top,
   // posts you unliked drop out and thumbnails get fresh links. The walk runs when you open the
-  // page until it reaches posts that were already saved ('top'), later only when you scroll near
-  // thumbnails whose links have expired ('stale'), and at the end of the list ('end'). Past the
+  // page until it reaches posts that were already saved ('top'), later only
+  // at the end of the list ('end'). Past the
   // end of a saved list, a cursor saved on an earlier visit continues straight from there
-  // ('tail'), so a long list doesn't have to be walked again just to see older likes.
+  // ('tail'), so a long list doesn't have to be walked again just to see older likes. Expired
+  // thumbnails near the screen are refreshed on their own ('stale', see refreshPlan).
 
   function atWalkEnd() { return walkPos >= items.length; }
   function idOf(it) { return it.id; }
@@ -1013,10 +1014,10 @@
     if (g < 0 || g < walkPos || walkStuck || !more) gapId = null;
   }
 
-  // Which request a reason calls for: 'walk', 'tail', or null for nothing to do.
+  // Which request a reason calls for: 'walk', 'tail', 'refresh' (thumbnails), or null for nothing to do.
   function jobFor(reason) {
     if (reason === 'top' || reason === 'gap') return 'walk';
-    if (reason === 'stale') return walkStuck ? null : 'walk';
+    if (reason === 'stale') return refreshPlan() ? 'refresh' : null;
     if (atWalkEnd()) return more && !walkStuck ? 'walk' : null;
     if (!more) return null;
     return tailReq ? 'tail' : (walkStuck ? null : 'walk');
@@ -1038,7 +1039,8 @@
       return;
     }
     var gen = listGen;
-    var req = job === 'tail' ? tailReq : walkReq;
+    var plan = job === 'refresh' ? refreshPlan() : null;
+    var req = plan ? plan.req : job === 'tail' ? tailReq : walkReq;
     // Growing the list shows the loading signal; checking posts already shown happens quietly.
     var forTap = !!tap && reason !== 'top' && reason !== 'stale';
     var quiet = !forTap && reason !== 'gap' && !(job === 'tail' || atWalkEnd());
@@ -1056,7 +1058,7 @@
       if (!items.length) fetchedAt = Date.now();
       if (job === 'walk' && !req) checkedAt = Date.now();
       var before = shown().map(idOf);
-      if (job === 'tail') takeTail(page); else takeWalk(page);
+      if (plan) takeRefresh(page, plan); else if (job === 'tail') takeTail(page); else takeWalk(page);
       if (checkRun) checkRun.pages++;
       else showItems(before);
       setState(more ? 'idle' : 'end');
@@ -1071,6 +1073,11 @@
         console.warn('Likesgram: the saved place in your likes no longer works; walking the list instead.', err);
         tailReq = null;
         setState(more ? 'idle' : 'end');
+        return;
+      }
+      if (plan && plan.pos > walkPos && err && err.refused) {
+        console.warn('Likesgram: a saved place for thumbnails no longer works; using an earlier one.', err);
+        delete items[plan.pos].cur;
         return;
       }
       console.error(err);
@@ -1125,6 +1132,7 @@
 
   function takeWalk(page) {
     var oldPos = walkPos;
+    markStart(page.items[0], walkReq);
     var r = Cache.mergePage(items, walkPos, page.items);
     items = r.items;
     walkPos = r.pos;
@@ -1149,13 +1157,16 @@
       more = true;
       tailReq = null;
     }
+    markNext(walkPos, page.next);
     closeGapIfPassed();
   }
 
   function takeTail(page) {
     var fresh = page.items.filter(function (it) { return !seen.has(it.id); });
     if (!fresh.length) { tailReq = null; return; } // a repeat or an old cursor: walk instead
+    if (fresh[0] === page.items[0]) markStart(fresh[0], tailReq);
     items = items.concat(fresh);
+    if (page.next) template = page.next;
     tailReq = page.next;
     more = !!page.next;
   }
@@ -1193,17 +1204,64 @@
     return k === undefined ? -1 : k;
   }
 
-  // Walks on when posts near the screen have expired thumbnail links the walk hasn't refreshed yet.
-  function checkStale() {
-    if (viewerOpen || loading || tap || walkStuck || atWalkEnd() || !tiles.length) return;
-    if (state === 'login' || state === 'error') return;
+  // ---------- refreshing expired thumbnails ----------
+  // Every page of likes is asked for with a cursor, and those keep working for longer than the
+  // thumbnail links do. So the first post of each page read keeps the cursor of its page (`cur`,
+  // saved with the list), and the thumbnails on screen are refreshed from the closest one above
+  // them. It used to walk down from the top each visit, re-reading every page above the screen.
+  // Posts saved before that have no cursor yet: getting to those the first time still walks there.
+
+  var template = null;         // the latest next-page request: a refresh is this with another cursor
+  var noFresh = new Set();     // posts Instagram gave no working thumbnail for: not asked for again
+
+  // Notes where a page starts (its own cursor) and where the next one does.
+  function markStart(it, req) { if (it && req && req.cursor) it.cur = req.cursor; }
+  function markNext(pos, next) {
+    if (next) template = next;
+    if (pos < items.length && pos !== gapAt()) markStart(items[pos], next);
+  }
+
+  // The page to read for the first expired thumbnail on or near the screen: { target, pos, req },
+  // where pos is where the page starts in items. Null if there's nothing to refresh. Posts the
+  // walk has passed are fresh already.
+  function refreshPlan() {
+    if (!tiles.length || atWalkEnd() || !walkReq) return null;
+    var now = Date.now(), target = -1;
     var last = Math.min(tiles.length - 1, firstTileBelow(innerHeight + PRELOAD_PX));
-    var upto = indexOfItem(view[last]);
-    if (upto < walkPos) return;
-    var now = Date.now();
-    for (var k = walkPos; k <= upto; k++) {
-      if (Cache.isStale(items[k], now)) { loadMore(false, 'stale'); return; }
+    for (var i = Math.max(0, firstTileBelow(-300)); i <= last; i++) {
+      if (!Cache.isStale(view[i], now) || noFresh.has(view[i].id)) continue;
+      var at = indexOfItem(view[i]);
+      if (at >= walkPos) { target = at; break; }
     }
+    if (target < 0) return null;
+    for (var k = target; k > walkPos && template; k--) {
+      if (items[k].cur) return { target: target, pos: k, req: Object.assign({}, template, { cursor: items[k].cur }) };
+    }
+    return { target: target, pos: walkPos, req: walkReq };
+  }
+
+  function takeRefresh(page, plan) {
+    var it = items[plan.target];
+    var near = new Set(items.slice(plan.pos, plan.pos + 30).map(idOf));
+    if (!page.items.some(function (x) { return near.has(x.id); })) {
+      // Not the part of the list it was: forget the cursor, and start from one further up.
+      if (plan.pos > walkPos) delete items[plan.pos].cur; else noFresh.add(it.id);
+      return;
+    }
+    markStart(page.items[0], plan.req);
+    var r = Cache.mergePage(items, plan.pos, page.items);
+    items = r.items;
+    markNext(r.pos, page.next);
+    var at = items.indexOf(it);
+    if (at >= r.pos && !page.next) noFresh.add(it.id);
+    items.slice(plan.pos, r.pos).forEach(function (x) { if (Cache.isStale(x)) noFresh.add(x.id); });
+    closeGapIfPassed();
+  }
+
+  function checkStale() {
+    if (viewerOpen || loading || tap || checkRun) return;
+    if (state === 'login' || state === 'error') return;
+    if (refreshPlan()) loadMore(false, 'stale');
   }
 
   new IntersectionObserver(function (entries) {
@@ -1334,6 +1392,7 @@
     walkReq = null; walkPos = 0; walkFoundOld = false; walkStuck = false; tailReq = null;
     more = true; fetchedAt = 0; checkedAt = 0; pendingRebuild = false;
     checkRun = null; gapId = null; tap = null; retryTap = false;
+    template = null; noFresh.clear();
     rebuild(true);
     window.scrollTo(0, 0);
     setState('idle');
