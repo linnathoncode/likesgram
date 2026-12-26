@@ -13,14 +13,15 @@ Download or clone this repo, open `chrome://extensions`, turn on **Developer mod
 1. Log in at instagram.com.
 2. Click the likesgram icon in the toolbar. Your likes open in a new tab, newest first.
 3. **All / Reels / Posts** filters the grid. The date button shows likes from a date range. ↻ checks Instagram for new likes.
-4. Click a post to open it. Scroll to move between posts; `Esc` or Back returns to the grid where you left off. The grid button at the top right shows small thumbnails beside the post; click one to jump there, or **Load more** at the bottom to fetch more likes.
+4. Click a post to open it. Scroll to move between posts; `Esc` or Back returns to the grid where you left off. The grid button at the top right shows small thumbnails beside the post; click one to jump there, or **Load more** at the bottom to fetch more likes. The speech bubble next to it hides Instagram's comment panel and gives its room to the photo or video; your choice is remembered. On photo posts with a song, the song plays if Instagram gives a link to it (not every song has one).
 
 Your list is saved between visits. When you open likesgram again, it shows the saved grid right away and checks Instagram for what changed ("Checking for new likes…" in the header, then "N new likes" if there are any; click it to go to the top). Instagram hands out likes about 12 at a time, so one check can read several pages; the spinner stays up until it's done and the new likes show together. After a long time away, a check reads at most 5 pages (about 60 likes) and says "60+ new likes". The rest load with **Load more**, in order, before your older saved likes show again. Nothing loads by itself as you scroll: the grid shows 120 posts at first, and **Load more** (at the bottom of the grid, or on the last post in the viewer) adds the next 60 from your saved list per tap. Past the saved list, each tap reads one page from Instagram (about 12 likes). Expired thumbnails in the next 60 are refreshed as you near the end of the grid, before you tap. A tap goes ahead of refreshing expired thumbnails. If Instagram no longer accepts the saved place in your older likes, the tap reads down from the top to find it again, showing how far it has got; **Stop** pauses that, and the next tap carries on from there.
 
 | Key | Action |
 | --- | --- |
 | `↓` `j` `Space` / `↑` `k` | Next / previous post |
-| `p` | Play / pause the video |
+| `p` | Play / pause the video or song |
+| `c` | Show / hide the comments |
 | `g` | Show / hide thumbnails beside the post |
 | `m` | Mute / unmute |
 | `o` | Open on Instagram |

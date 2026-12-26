@@ -6,6 +6,9 @@
  *    or needs a login ("login").
  *  - Plays the video only while this post is the current one, pauses it otherwise.
  *  - Applies the viewer's volume setting to the post's videos.
+ *  - Plays the song on a photo post, where Instagram gives a link to it (its own web page doesn't
+ *    play them).
+ *  - Hides the comment panel when it's switched off in the viewer.
  *  - When the viewer shows the page scaled to fit, keeps the page from scrolling, so what's
  *    below the post ("More posts from ...") stays out of view and scrolling moves to the next
  *    post. Panels inside the post (comments) still scroll.
@@ -87,18 +90,23 @@
     '[data-lg-fill] > [data-lg-media] { width: var(--lg-media-w) !important; height: var(--lg-card-h) !important;' +
     ' flex: none !important; max-width: none !important; max-height: none !important; align-items: center !important; }' +
     '[data-lg-fill] > [data-lg-panel] { width: var(--lg-panel-w) !important; height: var(--lg-card-h) !important;' +
-    ' flex: none !important; max-width: none !important; max-height: none !important; }';
+    ' flex: none !important; max-width: none !important; max-height: none !important; }' +
+    // Comments switched off. Out of the layout in fill mode; otherwise the viewer crops to the media.
+    '[data-lg-nopanel] { visibility: hidden !important; pointer-events: none !important; }' +
+    '[data-lg-fill] > [data-lg-nopanel] { display: none !important; }';
   var fitStyle = null;
   var post = null;
   var sentCard = '';
   var lockY = 0;
   var cardObserver = null;
   var fill = false;
+  var noPanel = false;       // comments switched off in the viewer
 
-  function setFit(fit, wantFill) {
-    var wasFill = fill;
+  function setFit(fit, wantFill, panel) {
+    var wasFill = fill, hadNoPanel = noPanel;
     fill = !!(fit && wantFill);
-    if (fit && fitStyle && fill !== wasFill) layoutFill();
+    noPanel = panel === false;
+    if (fit && fitStyle && (fill !== wasFill || noPanel !== hadNoPanel)) { layoutFill(); measureSoon(); }
     if (fit && !fitStyle) {
       fitStyle = document.createElement('style');
       fitStyle.textContent = FIT_CSS;
@@ -166,6 +174,8 @@
   function measure() {
     var p = post;
     if (!fitStyle || !p || !p.isConnected) return;
+    var cols = noPanel && !fill ? columns() : null;
+    if (cols) p = cols.media; // comments off: the photo or video is all there is to show
     var r = p.getBoundingClientRect();
     var top = Math.round(r.top + window.scrollY);
     var want = top + r.height > window.innerHeight ? top : 0;
@@ -197,18 +207,31 @@
     if (fitStyle && post && window.scrollY !== lockY) window.scrollTo(0, lockY);
   }, { passive: true });
 
+  // The card's two columns, or null if it isn't laid out that way: { media, side }.
+  function columns() {
+    var kids = post ? post.children : [];
+    var m = mainMedia();
+    if (kids.length !== 2 || !m) return null;
+    var k = kids[0].contains(m) ? 0 : kids[1].contains(m) ? 1 : -1;
+    if (k < 0 || !kids[1 - k].querySelector('time')) return null;
+    return { media: kids[k], side: kids[1 - k] };
+  }
+
+  function applyPanel(cols) {
+    if (!cols) return;
+    if (noPanel) cols.side.setAttribute('data-lg-nopanel', '');
+    else cols.side.removeAttribute('data-lg-nopanel');
+  }
+
   // Fill mode: sizes the card's two columns (media, panel) to fill the page. The media's shape is
   // read once, from Instagram's own layout, before anything is resized.
   function layoutFill() {
     var p = post;
     if (!p || !p.isConnected) return;
-    if (!fill) { clearFill(); return; }
-    var kids = p.children;
-    var media = mainMedia();
-    if (kids.length !== 2 || !media) { clearFill(); return; }
-    var mediaCol = kids[0].contains(media) ? kids[0] : kids[1].contains(media) ? kids[1] : null;
-    var side = mediaCol === kids[0] ? kids[1] : kids[0];
-    if (!mediaCol || !side.querySelector('time')) { clearFill(); return; }
+    var cols = columns();
+    applyPanel(cols);
+    if (!fill || !cols) { clearFill(); return; }
+    var media = mainMedia(), mediaCol = cols.media, side = cols.side;
     if (!p._lgAspect) {
       if (p.hasAttribute('data-lg-fill')) return;
       var r = media.getBoundingClientRect();
@@ -216,10 +239,10 @@
       p._lgAspect = r.width / r.height;
     }
     var W = window.innerWidth, H = window.innerHeight;
-    var panelW = Math.round(Math.max(PANEL_MIN, Math.min(PANEL_MAX, W * PANEL_SHARE)));
+    var panelW = noPanel ? 0 : Math.round(Math.max(PANEL_MIN, Math.min(PANEL_MAX, W * PANEL_SHARE)));
     var mediaW = Math.floor(Math.min(W - panelW, H * p._lgAspect));
     if (mediaW < MEDIA_MIN) { clearFill(); return; }
-    var cardH = Math.round(Math.max(mediaW / p._lgAspect, Math.min(H, CARD_MIN_H)));
+    var cardH = Math.round(Math.max(mediaW / p._lgAspect, noPanel ? 0 : Math.min(H, CARD_MIN_H)));
     p.style.setProperty('--lg-card-w', (mediaW + panelW) + 'px');
     p.style.setProperty('--lg-card-h', cardH + 'px');
     p.style.setProperty('--lg-media-w', mediaW + 'px');
@@ -241,6 +264,7 @@
 
   function unisolate() {
     clearFill();
+    document.querySelectorAll('[data-lg-nopanel]').forEach(function (e) { e.removeAttribute('data-lg-nopanel'); });
     document.querySelectorAll('[data-lg-hide]').forEach(function (e) { e.removeAttribute('data-lg-hide'); });
     document.querySelectorAll('[data-lg-chain]').forEach(function (e) { e.removeAttribute('data-lg-chain'); });
     if (post) post.removeAttribute('data-lg-post');
@@ -258,6 +282,7 @@
     if (post && post.isConnected && !wrongCard(post)) {
       hideAround();
       if (fill && !post.hasAttribute('data-lg-fill')) layoutFill(); // e.g. the media hadn't loaded yet
+      else if (noPanel && !post.querySelector(':scope > [data-lg-nopanel]')) applyPanel(columns());
       measureSoon();
       return;
     }
@@ -351,7 +376,7 @@
     }
     var main = document.querySelector('main') || document.body;
     if (main && UNAVAILABLE_TEXT.test(main.innerText || '')) { report('unavailable', '"not available" text on the page'); return; }
-    if (mainMedia()) report('ready');
+    if (mainMedia()) { report('ready'); updateSong(); }
   }
 
   // ---------- playback ----------
@@ -374,7 +399,7 @@
 
   function applyPlayback() {
     var vids = document.querySelectorAll('video');
-    var main = active ? largestVideo() : null;
+    var main = active && !(song && !videoShowing()) ? largestVideo() : null;
     for (var i = 0; i < vids.length; i++) {
       var v = vids[i];
       if (v === main) {
@@ -393,9 +418,158 @@
         v.pause();
       }
     }
+    updateSong();
   }
 
+  // ---------- songs on photo posts ----------
+  // Instagram's web page shows which song a photo post has but doesn't play it. The post's media
+  // info has a link to it, for the songs Instagram shares that way. It's asked for once per post,
+  // when a photo has been the current post for a moment; on the phone the slide (slide.js) has read
+  // it already and passes it on. The part the poster picked plays, over and over, at the viewer's
+  // volume. A video in the same post plays with its own sound instead.
+
+  var SONG_WAIT_MS = 400;
+  var song = null;           // { audio, from, to } once there's one to play
+  var songAsked = false, songTimer = 0;
+  var songStarted = false;   // started by itself once since this post became the current one
+
+  function onSlide() { return !!document.getElementById('lg'); } // the phone's own post page
+
+  // Whether a video is what's on screen: in a carousel, the ones on other pages don't count.
+  function videoShowing() {
+    var vids = document.querySelectorAll('video');
+    for (var i = 0; i < vids.length; i++) {
+      var r = vids[i].getBoundingClientRect();
+      if (r.width < 100 || r.height < 100) continue;
+      if (document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).indexOf(vids[i]) >= 0) return true;
+    }
+    return false;
+  }
+
+  // The song in a post's music_metadata, or null: none, no link, or silenced by Instagram.
+  function songFrom(meta) {
+    var info = meta && meta.music_info;
+    var a = info && info.music_asset_info, c = (info && info.music_consumption_info) || {};
+    if (!a) return null;
+    var url = a.progressive_download_url || a.fast_start_progressive_download_url;
+    if (c.should_mute_audio || !/^https:\/\/[^/?#]+\.(cdninstagram\.com|fbcdn\.net)\//.test(url || '')) {
+      console.info('Likesgram: this post has a song, but Instagram gives no link to play it here.');
+      return null;
+    }
+    var from = Number(c.audio_asset_start_time_in_ms);
+    if (c.audio_asset_start_time_in_ms == null || !(from >= 0)) from = Number((a.highlight_start_times_in_ms || [])[0]) || 0;
+    var length = Number(c.overlap_duration_in_ms) || 0;
+    return { url: url, from: from / 1000, to: length > 0 ? (from + length) / 1000 : Infinity };
+  }
+
+  function setSong(meta) {
+    songAsked = true;
+    var s = songFrom(meta);
+    if (!s || song) return;
+    var audio = new Audio();
+    audio.preload = 'none';
+    audio.src = s.url;
+    song = { audio: audio, from: s.from, to: s.to };
+    function again() { audio.currentTime = song.from; }
+    audio.addEventListener('loadedmetadata', function () { if (audio.currentTime < song.from) again(); });
+    audio.addEventListener('timeupdate', function () { if (audio.currentTime >= song.to) again(); });
+    audio.addEventListener('ended', function () {
+      if (!active || audio.currentTime <= song.from) return;
+      again();
+      audio.play().catch(function () {});
+    });
+    audio.addEventListener('error', function () {
+      console.info('Likesgram: the song on this post could not be loaded.');
+      song = null;
+      reportPlay();
+    });
+    audio.addEventListener('play', reportPlay);
+    audio.addEventListener('pause', reportPlay);
+    applyPlayback();
+    reportPlay();
+  }
+
+  function mediaId(code) {
+    var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    var n = BigInt(0);
+    for (var i = 0; i < code.length && i < 11; i++) n = n * BigInt(64) + BigInt(B64.indexOf(code[i]));
+    return n.toString();
+  }
+
+  function askSong() {
+    songTimer = 0;
+    if (!active || songAsked || onSlide() || videoShowing()) return;
+    songAsked = true;
+    fetch('/api/v1/media/' + mediaId(OWN_CODE) + '/info/', {
+      credentials: 'include',
+      headers: { 'X-IG-App-ID': '936619743392459', 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      var it = j.items && j.items[0];
+      if (it && it.music_metadata) setSong(it.music_metadata);
+    }).catch(function (e) {
+      console.info('Likesgram: could not check this post for a song: ' + ((e && e.message) || e));
+    });
+  }
+
+  function songSound() {
+    if (!song || !sound) return;
+    song.audio.volume = sound.volume;
+    song.audio.muted = sound.muted || sound.volume === 0;
+  }
+
+  function playSong() {
+    songSound();
+    // Refused (you haven't clicked anything yet): the viewer's play button starts it.
+    song.audio.play().catch(reportPlay);
+  }
+
+  function updateSong() {
+    if (!active) {
+      clearTimeout(songTimer);
+      songTimer = 0;
+      songStarted = false;
+      if (song) song.audio.pause();
+      return;
+    }
+    if (!song) {
+      if (!songAsked && !songTimer && OWN_CODE && reported === 'ready' && !onSlide()) songTimer = setTimeout(askSong, SONG_WAIT_MS);
+      return;
+    }
+    if (videoShowing()) {
+      if (!song.audio.paused) { song.audio.pause(); songStarted = false; } // back to a photo: carry on
+    } else if (!songStarted) {
+      songStarted = true;
+      if (song.audio.currentTime < song.from) song.audio.currentTime = song.from;
+      playSong();
+    }
+  }
+
+  // From the phone's slide: the post's song, a tap on a photo, and a carousel turned to another page.
+  document.addEventListener('likesgram-song', function (e) { if (onSlide()) setSong(e.detail); });
+  document.addEventListener('likesgram-tap', function () { if (onSlide() && song && !videoShowing()) togglePlay(); });
+  // Leaving the phone app stops the song; coming back carries on with it.
+  var songHeld = false;
+  document.addEventListener('visibilitychange', function () {
+    if (!onSlide() || !song) return;
+    if (document.hidden) { songHeld = !song.audio.paused; song.audio.pause(); }
+    else if (songHeld) { songHeld = false; if (active && !videoShowing()) playSong(); }
+  });
+  var turnTimer = 0;
+  document.addEventListener('scroll', function () {
+    if (!song || !active) return;
+    clearTimeout(turnTimer);
+    turnTimer = setTimeout(function () { applyPlayback(); reportPlay(); }, 120);
+  }, { capture: true, passive: true });
+
   function togglePlay() {
+    if (active && song && !videoShowing()) {
+      songStarted = true;
+      if (song.audio.paused) playSong(); else song.audio.pause();
+      return;
+    }
     var v = active ? largestVideo() : null;
     if (!v) return;
     autostarted.add(v);
@@ -403,11 +577,11 @@
     else v.pause();
   }
 
-  // Tells the viewer whether the current post has a video and whether it's paused.
+  // Tells the viewer whether the current post has a video (or a song) and whether it's paused.
   var sentPlay = '';
   function reportPlay() {
     if (!active) return;
-    var v = largestVideo();
+    var v = song && !videoShowing() ? song.audio : largestVideo();
     var state = !v ? 'none' : v.paused ? 'paused' : 'playing';
     if (state === sentPlay) return;
     sentPlay = state;
@@ -436,6 +610,7 @@
     if (!d || typeof d.likesgram !== 'string') return;
     if (d.likesgram === 'activate') {
       if (!active) autostarted = new WeakSet(); // newly current: start its video again
+      if (!active && song) song.audio.currentTime = song.from;
       active = true;
       sentPlay = '';
       applyPlayback();
@@ -443,9 +618,10 @@
     } else if (d.likesgram === 'deactivate') { active = false; applyPlayback(); }
     else if (d.likesgram === 'toggle') togglePlay();
     else if (d.likesgram === 'describe') describe();
-    else if (d.likesgram === 'layout') setFit(!!d.fit, !!d.fill);
+    else if (d.likesgram === 'layout') setFit(!!d.fit, !!d.fill, d.panel);
     else if (d.likesgram === 'sound' && typeof d.volume === 'number') {
       sound = { volume: Math.max(0, Math.min(1, d.volume)), muted: !!d.muted };
+      songSound();
       document.querySelectorAll('video').forEach(function (v) {
         // You changed the sound in Likesgram: that wins, and the give-up counter starts over.
         autoplayMuted.delete(v);

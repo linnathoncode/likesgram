@@ -114,6 +114,8 @@
     reel: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 8.3v7.4l6.2-3.7z" fill="currentColor"/></svg>',
     grid: '<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
     stack: '<svg viewBox="0 0 24 24"><rect x="7.5" y="3" width="13.5" height="13.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 21H6a3 3 0 0 1-3-3V7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    comments: '<svg viewBox="0 0 24 24"><path d="M20.7 16.4A9 9 0 1 0 17.3 20l3.9 1.1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
+    commentsOff: '<svg viewBox="0 0 24 24"><path d="M20.7 16.4A9 9 0 1 0 17.3 20l3.9 1.1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     external: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
@@ -298,6 +300,25 @@
   var SIDE_KEY = 'likesgram:side:v1';
   var sideOpen = false, sideTiles = [], sideOn = null;
   var sideGrid = $('side-grid');
+
+  // The comments button (or c) hides Instagram's panel beside the post (author, caption, comments,
+  // like button), so the photo or video gets its room. Remembered in this browser.
+  var PANEL_KEY = 'likesgram:panel:v1';
+  var panelOpen = true;
+  try { panelOpen = localStorage.getItem(PANEL_KEY) !== '0'; } catch (e) { /* default: shown */ }
+  function setPanel(open) {
+    panelOpen = open;
+    try { localStorage.setItem(PANEL_KEY, open ? '1' : '0'); } catch (e) { /* not remembered */ }
+    renderPanelButton();
+    for (var k = 0; k < slides.length; k++) if (slides[k]._frame) tellLayout(slides[k]);
+  }
+  function renderPanelButton() {
+    var b = $('panel-btn');
+    b.textContent = '';
+    b.appendChild(icon(panelOpen ? 'comments' : 'commentsOff'));
+    b.title = (panelOpen ? 'Hide comments' : 'Show comments') + ' (c)';
+    b.setAttribute('aria-label', panelOpen ? 'Hide comments' : 'Show comments');
+  }
 
   function makeSideTile(it, i) {
     var a = el('a', 'stile');
@@ -605,7 +626,7 @@
   }
 
   function tellLayout(s) {
-    tell(s, 'layout', { fit: !!s._fit, fill: !!s._fill });
+    tell(s, 'layout', { fit: !!s._fit, fill: !!s._fill, panel: panelOpen });
   }
 
   // Re-fit whenever a frame's box changes size (window resized, viewer shown).
@@ -729,7 +750,8 @@
     for (var k = 0; k < slides.length; k++) if (slides[k]._frame) tellSound(slides[k]);
   }
 
-  // Play/pause for the current post's video. frame.js reports its state ('none' for photos).
+  // Play/pause for the current post's video, or its song. frame.js reports the state ('none' for
+  // photos without one).
   function togglePlay() {
     var s = slides[current];
     if (s && s._frame && s._play && s._play !== 'none') tell(s, 'toggle');
@@ -979,6 +1001,7 @@
       case 'End': jump(view.length - 1, false); return true;
       case 'p': togglePlay(); return true;
       case 'g': setSide(!sideOpen); return true;
+      case 'c': setPanel(!panelOpen); return true;
       case 'm': setSound(sound.muted && sound.volume === 0 ? DEFAULT_VOLUME : sound.volume, !sound.muted); return true;
       case 'o': if (view[current]) window.open(view[current].url, '_blank', 'noopener'); return true;
       default: return false;
@@ -1495,6 +1518,8 @@
 
   $('back').addEventListener('click', closeViewer);
   $('play').addEventListener('click', togglePlay);
+  $('panel-btn').addEventListener('click', function () { setPanel(!panelOpen); });
+  renderPanelButton();
   $('side-btn').appendChild(icon('grid'));
   $('side-btn').addEventListener('click', function () { setSide(!sideOpen); });
   $('side-more').addEventListener('click', function () {

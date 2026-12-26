@@ -1,6 +1,9 @@
 /* Android-only tweaks on top of src/style.css. */
 html { -webkit-tap-highlight-color: transparent; }
 
+/* The slide has its own comments button, and no panel beside the post to hide. */
+#panel-btn { display: none; }
+
 /* Phones: the slide (slide.js) shows the author and its own buttons, so the line under each
    post (author, date, "Open on Instagram") goes and the post runs to the bottom edge. */
 @media (max-width: 560px) {

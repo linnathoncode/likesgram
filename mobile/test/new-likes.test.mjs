@@ -23,7 +23,7 @@ const PAGE = 12;
 function makeIds(prefix, n) { return Array.from({ length: n }, (_, i) => prefix + i); }
 const item = (id) => ({ id, url: 'https://www.instagram.com/p/' + id + '/', kind: 'reel', thumb: 'https://x/' + id + '.jpg', user: { name: 'u' } });
 
-async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, badCursor = null, ahead = false, log = false }) {
+async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, badCursor = null, ahead = false, quickGap = Math.min(gap, 20), local = null, log = false }) {
   const vc = new VirtualConsole();
   if (log) vc.sendTo(console, { omitJSDOMErrors: true });
   vc.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) console.error('jsdomError', e.message); });
@@ -32,6 +32,8 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, tail
   const w = dom.window;
   const fetches = [];
   let calls = 0, closed = false;
+  // jsdom has no localStorage at an extension's address: `local` stands in for it.
+  if (local) Object.defineProperty(w, 'localStorage', { configurable: true, value: { getItem: (k) => (k in local ? local[k] : null), setItem: (k, v) => { local[k] = String(v); } } });
   w.scrollTo = w.scrollBy = () => {};
   w.Element.prototype.scrollIntoView = function () {};
   w.IntersectionObserver = class { constructor() {} observe() {} unobserve() {} disconnect() {} };
@@ -63,7 +65,7 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, tail
   let app = readFileSync(join(repo, 'src/app.js'), 'utf8')
     .replace('var LOAD_GAP_MS = 1500;', 'var LOAD_GAP_MS = ' + gap + ';')
     .replace('var AHEAD_TILES = 60;', 'var AHEAD_TILES = ' + (ahead ? 60 : -1e9) + ';')
-    .replace('var QUICK_GAP_MS = 300;', 'var QUICK_GAP_MS = ' + Math.min(gap, 20) + ';')
+    .replace('var QUICK_GAP_MS = 300;', 'var QUICK_GAP_MS = ' + quickGap + ';')
     .replace('var CHECKING_MIN_MS = 1000;', 'var CHECKING_MIN_MS = 10;')
     .replace('var NOTICE_MS = 5000;', 'var NOTICE_MS = 40;');
   for (const f of ['src/dates.js', 'src/cache.js']) w.eval(readFileSync(join(repo, f), 'utf8'));
@@ -531,7 +533,7 @@ test('a batch with blank thumbnails: one animation for all its pages, filling in
 test('blank thumbnails scrolled away between pages: the spinner goes', { skip }, async () => {
   const L = makeIds('old', 400);
   const store = {}; seedStale(store, L.slice(0, 180), 120, true);
-  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, gap: 80 });
+  const a = await run(REPO, { list: () => L, store, freshThumbs: fresh, gap: 80, quickGap: 80 });
   await until(() => a.fetches.length >= 1 && a.text() === '');
   await sleep(100);
   a.more(); a.w.dispatchEvent(new a.w.Event('scroll'));
@@ -602,5 +604,31 @@ test('the refresh button works while reading ahead', { skip }, async () => {
   assert.ok(await until(() => a.text() === '3 new likes'));
   assert.deepEqual(a.ids().slice(0, 4), ['new0', 'new1', 'new2', 'old0']);
   assert.ok(await until(() => !a.w.document.getElementById('refresh').disabled));
+  a.close();
+});
+
+test('the comments button (and c) switches, tells the open posts, and is remembered', { skip }, async () => {
+  const L = makeIds('old', 30);
+  const store = {}, local = {}; seed(store, L);
+  let a = await run(REPO, { list: () => L, store, local });
+  await until(() => a.fetches.length >= 1 && a.text() === '');
+  let b = a.w.document.getElementById('panel-btn');
+  assert.match(b.title, /^Hide comments/);
+  const told = [];
+  const post = { postMessage: (m) => told.push(m) };
+  Object.defineProperty(a.w.HTMLIFrameElement.prototype, 'contentWindow', { get: () => post });
+  a.w.document.querySelectorAll('#grid .tile')[0].click();
+  assert.ok(await until(() => a.w.document.querySelector('#reel iframe')));
+  b.click();
+  assert.match(b.title, /^Show comments/);
+  assert.equal(told.filter((m) => m.likesgram === 'layout').pop().panel, false);
+  a.w.document.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+  assert.match(b.title, /^Hide comments/);
+  assert.equal(told.filter((m) => m.likesgram === 'layout').pop().panel, true);
+  b.click();
+  a.close();
+  a = await run(REPO, { list: () => L, store, local });
+  b = a.w.document.getElementById('panel-btn');
+  assert.match(b.title, /^Show comments/, 'still hidden the next time');
   a.close();
 });

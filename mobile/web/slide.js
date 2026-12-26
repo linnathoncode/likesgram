@@ -14,6 +14,7 @@
  *    opens Instagram's comments page in the slide), share (Android's share sheet) and save. Like, save and follow call Instagram's web endpoints when you tap
  *    them; if Instagram refuses, the slide offers Instagram's full post page instead.
  *  - Bottom left: friends who liked it (bubbles), author with Follow, caption (tap to expand).
+ *  - A photo post's song: its name under the caption, played by frame.js. Tap: play/pause.
  *  - Vertical drags go to the viewer (viewer-drag.js), which moves the list with the finger.
  *  - The Reels layout is drawn the moment the page is parsed, with the grid's thumbnail blurred
  *    behind it, so a slide never sits blank while the media info request runs.
@@ -307,8 +308,18 @@
       cap.addEventListener('click', function (e) { e.stopPropagation(); cap.classList.toggle('open'); });
       info.appendChild(cap);
     }
+    var line = songLine(it);
+    if (line) info.appendChild(line);
     ui.appendChild(info);
     return ui;
+  }
+
+  // ♪ Song · Artist, as Instagram's app shows. frame.js plays it.
+  function songLine(it) {
+    var m = it.music_metadata && it.music_metadata.music_info;
+    var a = m && m.music_asset_info;
+    if (!a || !a.title) return null;
+    return el('div', 'song', '♪ ' + a.title + (a.display_artist ? ' · ' + a.display_artist : ''));
   }
 
   // ---------- comments: a sheet over the video, read from Instagram's comments endpoint ----------
@@ -608,6 +619,7 @@
       }
       renderRail();
       watchPlayback();
+      if (it.music_metadata) document.dispatchEvent(new CustomEvent('likesgram-song', { detail: it.music_metadata }));
       if (wantPrefetch) fetchComments();
     }).catch(function (e) {
       if (state) return; // a late timeout after the post showed
@@ -647,7 +659,7 @@
     lastTap = now;
     tapTimer = setTimeout(function () {
       var v = currentVideo();
-      if (!v) return;
+      if (!v) { document.dispatchEvent(new Event('likesgram-tap')); return; } // a photo: its song
       if (v.paused) v.play().catch(function () {});
       else { v.dataset.userPaused = '1'; v.pause(); }
     }, 300);
