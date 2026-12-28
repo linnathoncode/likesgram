@@ -33,7 +33,8 @@ import java.util.regex.Pattern;
  *    those get the light Reels-style slide (web/slide.html + slide.js, with frame.js), answered
  *    here without any request to Instagram; the slide then reads the post from Instagram's
  *    media info. Instagram's own pages are still loaded for comments, for the embed, and when
- *    the slide asks for the full page (?lgm=page). Those are pages Instagram
+ *    the slide asks for the full page (?lgm=page), and for the Reels feed the viewer branches
+ *    off into (/reels/CODE/). Those are pages Instagram
  *    forbids (X-Frame-Options, CSP frame-ancestors) and answers with "Page not found" when asked
  *    for a frame. Those document loads are fetched here with your login, as a normal page
  *    open, their framing headers dropped, and frame.js (the extension's content script)
@@ -83,7 +84,7 @@ public class MainActivity extends BridgeActivity {
 
     static class Client extends BridgeWebViewClient {
         private static final Pattern SLIDE = Pattern.compile("^/(p|reel)/[A-Za-z0-9_-]+/$");
-        private static final Pattern POST_PAGE = Pattern.compile("^/(p|reel)/[A-Za-z0-9_-]+/(embed/captioned/|comments/)?$");
+        private static final Pattern POST_PAGE = Pattern.compile("^/(p|reels?)/[A-Za-z0-9_-]+/(embed/captioned/|comments/)?$");
         private static final Pattern HEAD = Pattern.compile("<head[^>]*>", Pattern.CASE_INSENSITIVE);
         private final Bridge bridge;
         private String frameScript, slidePage;
@@ -115,7 +116,7 @@ public class MainActivity extends BridgeActivity {
                     if ("www.instagram.com".equals(host) && path != null && html) {
                         // A post the viewer opens: the light slide (no request to Instagram here).
                         // Instagram's own page only when the slide asks for it (?lgm=page), for
-                        // comments, and for the embed.
+                        // comments, for the embed, and for the Reels feed (/reels/CODE/).
                         if (SLIDE.matcher(path).matches() && request.getUrl().getQuery() == null) return slide();
                         if (POST_PAGE.matcher(path).matches()) return postPage(request.getUrl().toString());
                     }

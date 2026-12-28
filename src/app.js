@@ -116,6 +116,7 @@
     stack: '<svg viewBox="0 0 24 24"><rect x="7.5" y="3" width="13.5" height="13.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 21H6a3 3 0 0 1-3-3V7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
     comments: '<svg viewBox="0 0 24 24"><path d="M20.7 16.4A9 9 0 1 0 17.3 20l3.9 1.1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
     commentsOff: '<svg viewBox="0 0 24 24"><path d="M20.7 16.4A9 9 0 1 0 17.3 20l3.9 1.1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    branch: '<svg viewBox="0 0 24 24"><path d="M6 21V3M6 16c0-5 12-3 12-10M14 9.5L18 5.5l4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     external: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
@@ -748,17 +749,20 @@
     try { localStorage.setItem(VOLUME_KEY, JSON.stringify(sound)); } catch (e) { /* not remembered */ }
     renderSound();
     for (var k = 0; k < slides.length; k++) if (slides[k]._frame) tellSound(slides[k]);
+    if (branch) tellSound(branch);
   }
 
   // Play/pause for the current post's video, or its song. frame.js reports the state ('none' for
   // photos without one).
+  function playing() { return branch || slides[current]; } // what plays now: the Reels feed, or the current post
+
   function togglePlay() {
-    var s = slides[current];
+    var s = playing();
     if (s && s._frame && s._play && s._play !== 'none') tell(s, 'toggle');
   }
 
   function renderPlay() {
-    var s = slides[current];
+    var s = playing();
     var state = s && s._frame ? s._play : null;
     var b = $('play');
     b.hidden = !state || state === 'none';
@@ -783,9 +787,11 @@
   }
 
   // Only the current post plays; the ones loaded around it stay paused.
+  function plays(i) { return viewerOpen && !branch && i === current; }
+
   function syncPlayback() {
     for (var i = Math.max(0, current - KEEP_BEHIND - 1); i <= Math.min(slides.length - 1, current + KEEP_AHEAD + 1); i++) {
-      if (slides[i]._frame) tell(slides[i], viewerOpen && i === current ? 'activate' : 'deactivate');
+      if (slides[i]._frame) tell(slides[i], plays(i) ? 'activate' : 'deactivate');
     }
   }
 
@@ -797,6 +803,7 @@
     if (!/^https:\/\/(www\.)?instagram\.com$/.test(e.origin)) return;
     var data = e.data;
     if (!data || typeof data !== 'object' || typeof data.likesgram !== 'string') return;
+    if (branch && branch._frame && branch._frame.contentWindow === e.source) { fromBranch(data); return; }
     var s = slideForSource(e.source);
     if (!s) return;
     var i = Number(s.dataset.i);
@@ -807,7 +814,7 @@
         s.dataset.state = 'ok';
         tellSound(s);
         tellLayout(s);
-        tell(s, viewerOpen && i === current ? 'activate' : 'deactivate');
+        tell(s, plays(i) ? 'activate' : 'deactivate');
         // The post we were waiting on is showing: start the next preload now instead of on the timer.
         if (i === waitingFor) { clearTimeout(queueTimer); drainQueue(); }
         // Logged in now: retry nearby posts that showed the "log in" card.
@@ -832,14 +839,110 @@
         if (i === current) renderPlay();
         break;
       case 'key':
-        if (i === current) handleKey(data.key);
+        if (i === current && !branch) handleKey(data.key);
         break;
       case 'wheel':
         // Ignore if the viewer is already moving: the scroll chained out of the frame on its own.
-        if (i === current && Date.now() - lastReelScroll > 250) go(data.dir > 0 ? 1 : -1);
+        if (i === current && !branch && Date.now() - lastReelScroll > 250) go(data.dir > 0 ? 1 : -1);
         break;
     }
   });
+
+  // ---------- branching off into Instagram's Reels feed ----------
+  // The branch button (or b), on a reel or video, opens instagram.com/reels/CODE/ over the viewer:
+  // Instagram's own Reels feed, starting on that reel, with whatever Instagram puts after it. (The
+  // viewer's own posts load from /p/CODE/, which has no feed.) frame.js leaves that page as it is,
+  // knowing it by the frame's name. The viewer waits underneath on the same post, so Back returns
+  // to exactly there. It has its own history entry, for the browser's Back.
+
+  var branch = null;         // { _frame, _play, item } while it's open; same shape as a slide, for tell()
+  var branchTimer = 0;
+
+  function canBranch() {
+    var it = view[current];
+    return !!it && (it.kind === 'reel' || it.kind === 'video');
+  }
+
+  function openBranch(push) {
+    if (!viewerOpen || branch || !canBranch()) return;
+    var it = view[current];
+    var f = document.createElement('iframe');
+    f.className = 'embed';
+    f.name = 'likesgram-reels';
+    f.title = 'Instagram Reels';
+    f.allow = 'autoplay; encrypted-media; picture-in-picture; clipboard-write; fullscreen';
+    f.setAttribute('allowfullscreen', '');
+    f.src = IG + '/reels/' + it.id + '/';
+    branch = { _frame: f, _play: null, item: it };
+    f.addEventListener('load', function () { if (branch && branch._frame === f) tellSound(branch); });
+    if (push !== false) history.pushState({ likesgram: 'branch' }, '');
+    viewer.classList.add('branched');
+    $('branch').textContent = '';
+    $('branch').appendChild(f);
+    $('branch').hidden = false;
+    branchTimer = setTimeout(function () { branchFailed('Instagram’s Reels feed didn’t load.'); }, UNAVAILABLE_MS + 5000);
+    syncPlayback(); // pauses the post underneath
+    updateViewerBar();
+    renderPlay();
+    f.focus();
+  }
+
+  function closeBranch() {
+    if (history.state && history.state.likesgram === 'branch') history.back(); // popstate hides it
+    else hideBranch();
+  }
+
+  function hideBranch() {
+    if (!branch) return;
+    clearTimeout(branchTimer);
+    branch = null;
+    $('branch').hidden = true;
+    $('branch').textContent = '';
+    viewer.classList.remove('branched');
+    if (!viewerOpen) return;
+    syncPlayback();
+    updateViewerBar();
+    renderPlay();
+    reel.focus({ preventScroll: true });
+  }
+
+  function branchFailed(text) {
+    if (!branch) return;
+    clearTimeout(branchTimer);
+    branch._frame = null;
+    branch._play = null;
+    var c = el('div', 'unavailable');
+    c.appendChild(el('p', 'unavailable-title', text));
+    var actions = el('div', 'status-actions');
+    actions.appendChild(extLink(IG + '/reels/' + branch.item.id + '/', 'button', 'Open on Instagram'));
+    actions.appendChild(button('link-btn', 'Back to your likes', closeBranch));
+    c.appendChild(actions);
+    $('branch').textContent = '';
+    $('branch').appendChild(c);
+    renderPlay();
+  }
+
+  // Messages from the feed's page.
+  function fromBranch(data) {
+    switch (data.likesgram) {
+      case 'ready':
+        clearTimeout(branchTimer);
+        tellSound(branch);
+        tell(branch, 'activate');
+        break;
+      case 'unavailable': branchFailed('This reel isn’t available any more.'); break;
+      case 'login': branchFailed('Instagram asked to log in before showing Reels.'); break;
+      case 'play':
+        if (['none', 'paused', 'playing'].indexOf(data.state) < 0) break;
+        branch._play = data.state;
+        renderPlay();
+        break;
+      case 'key': handleKey(data.key); break;
+      case 'open': // a profile, tag or song: those pages open outside, so the feed stays put
+        if (/^https:\/\/www\.instagram\.com\//.test(data.url)) extLink(data.url).click();
+        break;
+    }
+  }
 
   // ---------- opening and closing the viewer ----------
 
@@ -868,12 +971,14 @@
   }
 
   function closeViewer() {
+    if (branch) { closeBranch(); return; }
     if (history.state && history.state.likesgram === 'viewer') history.back(); // popstate hides it
     else hideViewer();
   }
 
   function hideViewer() {
     viewerOpen = false;
+    hideBranch();
     clearTimeout(settleTimer);
     clearTimeout(queueTimer);
     queue = [];
@@ -898,9 +1003,12 @@
   }
 
   window.addEventListener('popstate', function () {
-    var wantsViewer = history.state && history.state.likesgram === 'viewer';
+    var at = history.state && history.state.likesgram;
+    var wantsBranch = at === 'branch', wantsViewer = at === 'viewer' || wantsBranch;
+    if (branch && !wantsBranch) hideBranch();
     if (wantsViewer && !viewerOpen && current >= 0) openViewer(current, false);
     else if (!wantsViewer && viewerOpen) hideViewer();
+    if (wantsBranch) openBranch(false); // the browser's Forward
   });
 
   function setCurrent(i) {
@@ -969,7 +1077,11 @@
   }
 
   function updateViewerBar() {
-    $('vcount').textContent = current >= 0
+    $('branch-btn').hidden = !!branch || !canBranch();
+    var back = branch ? 'Back to your likes' : 'Back to grid';
+    $('back').title = back + ' (Esc)';
+    $('back').setAttribute('aria-label', back);
+    $('vcount').textContent = branch ? 'Reels' : current >= 0
       ? (current + 1).toLocaleString() + ' / ' + view.length.toLocaleString() + (more ? '+' : '')
       : '';
   }
@@ -993,6 +1105,15 @@
   }
 
   function handleKey(key) {
+    if (branch) {
+      switch (key) {
+        case 'Escape': case 'b': closeBranch(); return true;
+        case 'ArrowDown': case 'j': case 'PageDown': case ' ': tell(branch, 'step', { dir: 1 }); return true;
+        case 'ArrowUp': case 'k': case 'PageUp': tell(branch, 'step', { dir: -1 }); return true;
+        case 'p': case 'm': break; // as below
+        default: return false;
+      }
+    }
     switch (key) {
       case 'Escape': closeViewer(); return true;
       case 'ArrowDown': case 'j': case 'PageDown': case ' ': go(1); return true;
@@ -1000,6 +1121,7 @@
       case 'Home': jump(0, false); return true;
       case 'End': jump(view.length - 1, false); return true;
       case 'p': togglePlay(); return true;
+      case 'b': openBranch(); return true;
       case 'g': setSide(!sideOpen); return true;
       case 'c': setPanel(!panelOpen); return true;
       case 'm': setSound(sound.muted && sound.volume === 0 ? DEFAULT_VOLUME : sound.volume, !sound.muted); return true;
@@ -1518,6 +1640,8 @@
 
   $('back').addEventListener('click', closeViewer);
   $('play').addEventListener('click', togglePlay);
+  $('branch-btn').appendChild(icon('branch'));
+  $('branch-btn').addEventListener('click', function () { openBranch(); });
   $('panel-btn').addEventListener('click', function () { setPanel(!panelOpen); });
   renderPanelButton();
   $('side-btn').appendChild(icon('grid'));
@@ -1795,7 +1919,7 @@
   $('back').appendChild(icon('back'));
   renderSound();
   history.scrollRestoration = 'manual';
-  if (history.state && history.state.likesgram === 'viewer') history.replaceState(null, '');
+  if (history.state && /^(viewer|branch)$/.test(history.state.likesgram)) history.replaceState(null, '');
 
   allowInThisTab().then(start).catch(function (err) {
     console.error(err);

@@ -12,6 +12,8 @@
  *  - When the viewer shows the page scaled to fit, keeps the page from scrolling, so what's
  *    below the post ("More posts from ...") stays out of view and scrolling moves to the next
  *    post. Panels inside the post (comments) still scroll.
+ *  - In the Reels feed the viewer can branch off into (instagram.com/reels/CODE/), leaves the page
+ *    as it is: only the volume, play/pause and keys work as for a post.
  *  - Passes arrow keys and wheel scrolls back to the viewer, so you can keep scrolling the
  *    feed after clicking into a post.
  */
@@ -23,7 +25,8 @@
   var ancestors = location.ancestorOrigins;
   if (!ancestors || ancestors[0] !== viewerOrigin) return;
 
-  var active = false;
+  var feed = window.name === 'likesgram-reels'; // Instagram's own Reels feed, not one post
+  var active = feed;         // the feed only exists while it's on screen
   var reported = null;
   var sound = null;              // { volume, muted } from the viewer
   var soundApplied = new WeakSet(); // videos that already got the setting once
@@ -383,6 +386,13 @@
 
   function largestVideo() {
     var vids = document.querySelectorAll('video');
+    if (feed) { // several, all the same size: the one in the middle of the screen
+      for (var k = 0; k < vids.length; k++) {
+        var b = vids[k].getBoundingClientRect(), mid = window.innerHeight / 2;
+        if (b.width > 100 && b.top <= mid && b.bottom >= mid) return vids[k];
+      }
+      return null;
+    }
     var best = null, bestArea = 0;
     for (var i = 0; i < vids.length; i++) {
       var r = vids[i].getBoundingClientRect();
@@ -398,6 +408,7 @@
   var autostarted = new WeakSet();
 
   function applyPlayback() {
+    if (feed) return; // Instagram plays the reel you're on
     var vids = document.querySelectorAll('video');
     var main = active && !(song && !videoShowing()) ? largestVideo() : null;
     for (var i = 0; i < vids.length; i++) {
@@ -527,6 +538,7 @@
   }
 
   function updateSong() {
+    if (feed) return;
     if (!active) {
       clearTimeout(songTimer);
       songTimer = 0;
@@ -617,6 +629,7 @@
       setTimeout(reportPlay, 0);
     } else if (d.likesgram === 'deactivate') { active = false; applyPlayback(); }
     else if (d.likesgram === 'toggle') togglePlay();
+    else if (d.likesgram === 'step') { if (feed) stepFeed(d.dir > 0 ? 1 : -1); }
     else if (d.likesgram === 'describe') describe();
     else if (d.likesgram === 'layout') setFit(!!d.fit, !!d.fill, d.panel);
     else if (d.likesgram === 'sound' && typeof d.volume === 'number') {
@@ -649,11 +662,35 @@
   // ---------- pass navigation back to the viewer ----------
 
   var NAV_KEYS = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'j', 'k'];
+
+  // The Reels feed: one reel up or down, by scrolling the list the reels are in.
+  function stepFeed(dir) {
+    for (var p = largestVideo(); p; p = p.parentElement) {
+      if (p.scrollHeight > p.clientHeight * 1.5 && p.clientHeight > window.innerHeight / 2 && /auto|scroll/.test(getComputedStyle(p).overflowY)) {
+        p.scrollBy({ top: dir * p.clientHeight, behavior: 'smooth' });
+        return;
+      }
+    }
+  }
+
+  // Links out of the feed (a profile, a tag, a song) open outside, so the feed keeps its place and
+  // Back always leads to your likes.
+  if (feed) window.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest && e.target.closest('a[href]');
+    if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || a.origin !== location.origin) return;
+    if (/^\/reels?\/([^/]+\/?)?$/.test(a.pathname)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    send('open', { url: a.href });
+  }, true);
+
   window.addEventListener('keydown', function (e) {
     var t = e.target;
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-    if (NAV_KEYS.indexOf(e.key) < 0) return;
+    if (feed && ['Escape', 'b', 'p', 'm'].indexOf(e.key) >= 0) {
+      if (document.querySelector('[role="dialog"]')) return; // Instagram's (share, "Liked by"): its own keys
+    } else if (NAV_KEYS.indexOf(e.key) < 0) return;
     e.preventDefault();
     e.stopPropagation();
     send('key', { key: e.key });
@@ -675,6 +712,7 @@
 
   var wheelLockUntil = 0;
   window.addEventListener('wheel', function (e) {
+    if (feed) return;
     if (Math.abs(e.deltaY) < 20 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     var dir = e.deltaY > 0 ? 1 : -1;
     if (canScroll(e.target, dir) || canScroll(document.scrollingElement, dir)) return;

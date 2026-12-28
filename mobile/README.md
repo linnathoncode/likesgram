@@ -27,7 +27,8 @@ Other phone-only changes:
 
 - On narrow screens the "Checking for new likes" spinner and the "N new likes" notice float as a pill under the header (`src/style.css`), so they never push the date button and ↻ off screen.
 - `web/mobile.css` hides the line under each post (author, date, "Open on Instagram").
-- Back closes the viewer, the comments sheet or the date picker. On the grid it sends the app to the background.
+- The branch button at the top of the viewer opens Instagram's real Reels feed (`/reels/CODE/`) starting from the reel you're on. That page is fetched natively like the full post page.
+- Back closes the Reels feed, the viewer, the comments sheet or the date picker. On the grid it sends the app to the background.
 - The launcher icon and splash screen use the likesgram heart on white.
 - WebView's grey default video poster is replaced with nothing.
 

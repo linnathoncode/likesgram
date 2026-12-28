@@ -443,6 +443,15 @@ a.author:hover { text-decoration: underline; }
   font: 400 11px/1.5 var(--mono); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
 }
 
+/* Branched off: Instagram's own Reels feed over the post it started from. */
+.branch {
+  position: absolute; inset: 56px 0 0; z-index: 2; background: #000;
+  display: flex; align-items: center; justify-content: center;
+}
+.branch[hidden] { display: none; }
+.viewer.branched #side-btn, .viewer.branched #panel-btn { display: none; }
+.viewer.branched .reel, .viewer.branched .side, .viewer.branched .viewer-status { visibility: hidden; }
+
 .viewer-status {
   position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3; max-width: calc(100% - 32px);
   background: var(--sub); border: 1px solid var(--line-strong); color: var(--ink); border-radius: 11px; padding: 10px 16px; box-sizing: border-box;

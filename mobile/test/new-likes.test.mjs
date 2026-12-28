@@ -632,3 +632,44 @@ test('the comments button (and c) switches, tells the open posts, and is remembe
   assert.match(b.title, /^Show comments/, 'still hidden the next time');
   a.close();
 });
+
+test('branching off opens the Reels feed on that reel, and Back returns to the same post', { skip }, async () => {
+  const L = makeIds('a', 30), store = {};
+  const a = await run(REPO, { list: () => L, store });
+  const d = a.w.document, $ = (id) => d.getElementById(id);
+  await until(() => a.fetches.length >= 1 && d.querySelectorAll('#grid .tile').length > 3);
+  const told = [];
+  const feed = { postMessage: (m) => told.push(m) }, post = { postMessage: () => {} };
+  Object.defineProperty(a.w.HTMLIFrameElement.prototype, 'contentWindow', { get() { return this.name === 'likesgram-reels' ? feed : post; } });
+  const say = (data) => a.w.dispatchEvent(new a.w.MessageEvent('message', { origin: 'https://www.instagram.com', source: feed, data }));
+  const key = (k) => d.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+  d.querySelectorAll('#grid .tile')[2].click();
+  const count = $('vcount').textContent;
+  assert.match(count, /^3 /);
+  assert.equal($('branch-btn').hidden, false);
+
+  $('branch-btn').click();
+  assert.equal(d.querySelector('#branch iframe').src, 'https://www.instagram.com/reels/a2/');
+  assert.equal($('branch-btn').hidden, true);
+  say({ likesgram: 'ready' });
+  assert.ok(told.some((m) => m.likesgram === 'sound'));
+  say({ likesgram: 'play', state: 'playing' });
+  assert.equal($('play').hidden, false);
+  key('ArrowDown');
+  assert.deepEqual({ ...told.pop() }, { likesgram: 'step', dir: 1 });
+
+  $('back').click();
+  assert.ok(await until(() => $('branch').hidden));
+  assert.equal($('viewer').hidden, false, 'still in the viewer');
+  assert.equal($('vcount').textContent, count);
+  assert.equal(d.querySelector('#branch iframe'), null, 'the feed is gone, so it can\u2019t keep playing');
+
+  key('b');
+  assert.equal($('branch').hidden, false);
+  say({ likesgram: 'key', key: 'Escape' });
+  assert.ok(await until(() => $('branch').hidden));
+  assert.equal($('viewer').hidden, false);
+  $('back').click();
+  assert.ok(await until(() => $('viewer').hidden), 'the next Back goes to the grid');
+  a.close();
+});
