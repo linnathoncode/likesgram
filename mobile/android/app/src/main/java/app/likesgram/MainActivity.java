@@ -10,6 +10,8 @@ import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
 
+import app.likesgram.update.UpdatePlugin;
+
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -47,6 +49,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(InstagramPlugin.class);
+        registerPlugin(UpdatePlugin.class);
         super.onCreate(savedInstanceState);
         WebView web = bridge.getWebView();
         CookieManager.getInstance().setAcceptCookie(true);
@@ -79,6 +82,8 @@ public class MainActivity extends BridgeActivity {
         + "if (v && !v.hidden) { document.getElementById('back').click(); return 1; }"
         + "var p = document.getElementById('date-panel');"
         + "if (p && !p.hidden) { document.querySelector('#dates .date-btn').click(); return 1; }"
+        + "var u = document.getElementById('update-panel');"
+        + "if (u && !u.hidden) { document.querySelector('.brand').click(); return 1; }"
         + "return 0; })()";
 
     static class Client extends BridgeWebViewClient {
