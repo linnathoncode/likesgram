@@ -64,7 +64,7 @@ The first time you open the app, it shows Instagram's login page. After you log 
 
 ## Updates
 
-The app updates itself from this repo's [releases](https://github.com/linnathoncode/likesgram/releases). When you open it, it asks GitHub for a newer version, at most once an hour. If there is one, a dot shows on the heart. Tap the wordmark for the version and the **Update** button. Nothing is downloaded before you press it.
+The app updates itself from this repo's [releases](https://github.com/linnathoncode/likesgram/releases). When you open it, it asks GitHub for a newer version, at most once an hour. If there is one, a yellow dot shows on the heart. Tap the wordmark for the version and the **Update** button. Nothing is downloaded before you press it.
 
 The first time, Android asks you to allow likesgram to install apps. After that it installs the update and closes the app. On Android 12 and newer it usually does that without asking again; on older versions it asks each time. Your login and saved list stay.
 

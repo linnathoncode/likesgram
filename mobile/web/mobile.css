@@ -20,7 +20,7 @@ html { -webkit-tap-highlight-color: transparent; }
 .brand { position: relative; }
 .update-dot {
   position: absolute; top: 2px; left: 19px; width: 9px; height: 9px; border-radius: 50%;
-  background: var(--cta); border: 2px solid var(--bg);
+  background: #ffc400; border: 2px solid var(--bg);
 }
 .update-dot[hidden] { display: none; }
 .update-panel {
