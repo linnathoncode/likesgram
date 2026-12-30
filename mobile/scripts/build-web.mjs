@@ -30,7 +30,7 @@ html = replaceOnce(html, '<script src="src/feed.js"></script>',
   '<script src="mobile/chrome-shim.js"></script>\n  <script src="src/feed.js"></script>', 'index.html');
 html = replaceOnce(html, '<script src="src/api.js"></script>', '<script src="mobile/api.js"></script>', 'index.html');
 html = replaceOnce(html, '<script src="src/app.js"></script>',
-  '<script src="src/app.js"></script>\n  <script src="mobile/viewer-drag.js"></script>', 'index.html');
+  '<script src="src/app.js"></script>\n  <script src="mobile/viewer-drag.js"></script>\n  <script src="mobile/update.js"></script>', 'index.html');
 html = replaceOnce(html, '<link rel="stylesheet" href="src/style.css">',
   '<link rel="stylesheet" href="src/style.css">\n  <link rel="stylesheet" href="mobile/mobile.css">', 'index.html');
 writeFileSync(join(www, 'index.html'), html);

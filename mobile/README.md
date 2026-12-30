@@ -62,6 +62,22 @@ Another way: copy the APK to the phone and open it there. Android will ask you t
 
 The first time you open the app, it shows Instagram's login page. After you log in, the grid loads.
 
+## Updates
+
+The app updates itself from this repo's [releases](https://github.com/linnathoncode/likesgram/releases). When you open it, it asks GitHub for a newer version, at most once an hour. If there is one, a yellow dot shows on the heart. Tap the wordmark for the version and the **Update** button. Nothing is downloaded before you press it.
+
+The first time, Android asks you to allow likesgram to install apps. After that it installs the update and closes the app. On Android 12 and newer it usually does that without asking again; on older versions it asks each time. Your login and saved list stay.
+
+What it checks before Android gets the file: that it comes from this repo's releases, that its size and SHA-256 are the ones GitHub lists, that it's likesgram and newer, and that it's signed with the same key as the app you have. Android checks the key again. The code is in `android/app/src/main/java/app/likesgram/update`, tested in `android/app/src/test` (`gradlew.bat :app:testReleaseUnitTest`) and `test/update.test.mjs`.
+
+### Publishing one
+
+1. Raise `version` in `manifest.json` (the extension and the app share it) and commit.
+2. With `JAVA_HOME` and `ANDROID_HOME` set as above, run `npm run release:android` in this folder. It builds the APK, checks its version and key, and prints the `gh release create` command.
+3. Run that command. It makes the tag and publishes the APK, for anyone to download.
+
+Build it on the same computer each time. The app is signed with that computer's debug key, `%USERPROFILE%\.android\debug.keystore`. **Back that file up:** without it, no phone can update, only uninstall and start over.
+
 ## Debugging
 
 Debug builds allow WebView debugging. With the phone or emulator connected, open `chrome://inspect` in desktop Chrome to see the app page's console and network.
