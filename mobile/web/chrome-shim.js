@@ -98,6 +98,10 @@
     login().then(function (ok) { if (ok) location.reload(); });
   }, true);
 
+  // No branching off into Reels here: Instagram's Reels page stutters in a web view, and its
+  // mobile version suggests worse matches than the one the extension shows.
+  window.LikesgramNoBranch = true;
+
   window.chrome = {
     runtime: { id: 'likesgram' },
     storage: { local: local },

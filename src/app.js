@@ -859,6 +859,7 @@
   var branchTimer = 0;
 
   function canBranch() {
+    if (window.LikesgramNoBranch) return false; // the phone app (mobile/web/chrome-shim.js)
     var it = view[current];
     return !!it && (it.kind === 'reel' || it.kind === 'video');
   }

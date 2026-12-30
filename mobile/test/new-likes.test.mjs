@@ -23,7 +23,7 @@ const PAGE = 12;
 function makeIds(prefix, n) { return Array.from({ length: n }, (_, i) => prefix + i); }
 const item = (id) => ({ id, url: 'https://www.instagram.com/p/' + id + '/', kind: 'reel', thumb: 'https://x/' + id + '.jpg', user: { name: 'u' } });
 
-async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, badCursor = null, ahead = false, quickGap = Math.min(gap, 20), local = null, log = false }) {
+async function run(repo, { list, store, sentinelNear = true, failOn = null, tailFail = null, freshThumbs = null, gap = 15, badCursor = null, ahead = false, quickGap = Math.min(gap, 20), local = null, log = false, before = null }) {
   const vc = new VirtualConsole();
   if (log) vc.sendTo(console, { omitJSDOMErrors: true });
   vc.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) console.error('jsdomError', e.message); });
@@ -90,6 +90,7 @@ async function run(repo, { list, store, sentinelNear = true, failOn = null, tail
     if (!g.length || g[0] !== L[0]) return; // the saved list, shown before the check
     for (let k = 0; k < g.length; k++) if (g[k] !== L[k]) { prefixViolations.push({ at: k, got: g[k], want: L[k], len: g.length }); break; }
   }).observe(w.document.getElementById('grid'), { childList: true });
+  if (before) before(w);
   w.eval(app);
   return {
     w, ids, near, fetches,
@@ -671,5 +672,19 @@ test('branching off opens the Reels feed on that reel, and Back returns to the s
   assert.equal($('viewer').hidden, false);
   $('back').click();
   assert.ok(await until(() => $('viewer').hidden), 'the next Back goes to the grid');
+  a.close();
+});
+
+test('the phone app has no branching off: no button, and the key does nothing', { skip }, async () => {
+  const L = makeIds('a', 30);
+  assert.match(readFileSync(join(REPO, 'mobile/web/chrome-shim.js'), 'utf8'), /window\.LikesgramNoBranch = true;/);
+  const a = await run(REPO, { list: () => L, store: {}, before: (w) => { w.LikesgramNoBranch = true; } });
+  const d = a.w.document;
+  await until(() => a.fetches.length >= 1 && d.querySelectorAll('#grid .tile').length > 3);
+  d.querySelectorAll('#grid .tile')[2].click();
+  assert.equal(d.getElementById('viewer').hidden, false);
+  assert.equal(d.getElementById('branch-btn').hidden, true);
+  d.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'b', bubbles: true }));
+  assert.equal(d.querySelector('#branch iframe'), null);
   a.close();
 });
