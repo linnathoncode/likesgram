@@ -30,6 +30,11 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:exported="false" />
 
+        <!-- Hears how installing an update went. Only Android's installer sends to it, through this app. -->
+        <receiver
+            android:name=".update.UpdateReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -44,4 +49,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Updating itself from this repo's GitHub releases. Android has the person allow it once, in its settings. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12 and newer: no second question for each update. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 </manifest>

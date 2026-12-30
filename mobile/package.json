@@ -1,12 +1,13 @@
 {
   "name": "likesgram-mobile",
   "private": true,
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "Android build of likesgram (personal sideload only)",
   "scripts": {
     "web": "node scripts/build-web.mjs",
     "sync": "node scripts/build-web.mjs && cap sync android",
     "apk": "node scripts/build-web.mjs && cap sync android && cd android && gradlew.bat assembleDebug",
+    "release:android": "node scripts/android-release.mjs",
     "test": "node --test"
   },
   "dependencies": {

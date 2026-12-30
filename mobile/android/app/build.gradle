@@ -1,5 +1,9 @@
 apply plugin: 'com.android.application'
 
+// One version for the extension and the app: manifest.json's. Android compares version codes, so 0.22.0 is 22000.
+def appVersion = new groovy.json.JsonSlurper().parse(file('../../../manifest.json')).version
+def appVersionCode = appVersion.tokenize('.').inject(0) { code, part -> code * 1000 + part.toInteger() }
+
 android {
     namespace "app.likesgram"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +11,8 @@ android {
         applicationId "app.likesgram"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "0.21.0"
+        versionCode appVersionCode
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -19,6 +23,8 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            // The debug key, so a sideloaded release updates over a debug install and keeps its login.
+            signingConfig signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
@@ -37,6 +43,7 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    testImplementation 'org.json:json:20240303' // Android's own is empty in unit tests
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
